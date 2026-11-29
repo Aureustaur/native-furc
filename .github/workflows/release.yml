@@ -139,9 +139,9 @@ jobs:
         with:
           overwrite_files: true
           make_latest: true
-          name: "Furcadia Native Client v3.0.0 — First-Run Assets and Wayland Flatpak"
+          name: "Furcadia Native Client v3.0.0 — Milestone Release"
           body: |
-            ## Furcadia Native Client v3.0.0 — First-Run Assets and Wayland Flatpak
+            ## Furcadia Native Client v3.0.0 — Milestone Release
 
             A fast, standalone native Rust client for Furcadia supporting **Linux**, **Windows**, and **macOS** — no Wine or pre-existing Furcadia installation required.
 
@@ -158,6 +158,10 @@ jobs:
             - **Character and Notification Preferences**: Mention nicknames are stored per character, and **Close to tray** is opt-in by default.
             - **Character, Chat, and Map Quality-of-Life**: Includes per-character dream download progress, clickable `furc://` links, semicolon emotes, hold-Tab avatar labels, costume access, saved appearance descriptions, and recoverable species downloads from v2.3.0.
             - **Regression Coverage**: The full suite passes 124 tests.
+
+            This milestone is aimed at resolving most of the major issues reported so far. macOS testers are still needed to exercise the Mac build and report remaining issues.
+
+            Thank you to the testers who helped with this release. Your help is greatly appreciated!
 
             <details>
             <summary><strong>Previous Releases Recap (v2.2.7, v2.2.6, v2.2.5, v2.2.4, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.x &amp; Milestone 2.0)</strong></summary>

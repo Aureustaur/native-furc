@@ -240,7 +240,9 @@ Local configuration is stored at `~/.config/furcadia-native/config.ini` on Linux
 
 ## Project status
 
-Release 3.0.0 adds a first-run downloader for Furcadia's default species and avatar patches, maps, DragonSpeak scripts, music, and client sounds. The download is bandwidth-capped, retry-limited, and extracts only runtime assets. This release also adds Wayland-ready Flatpak packaging, per-character mention nicknames, safer first-run defaults, and continues the 2.3.0 character, chat, and asset improvements. The full suite passes 124 tests.
+Release 3.0.0 is a milestone release aimed at resolving most of the major reported issues. It adds a first-run downloader for Furcadia's default species and avatar patches, maps, DragonSpeak scripts, music, and client sounds. The download is bandwidth-capped, retry-limited, and extracts only runtime assets. This release also adds Wayland-ready Flatpak packaging, per-character mention nicknames, safer first-run defaults, and continues the 2.3.0 character, chat, and asset improvements. The full suite passes 124 tests. macOS testers are still needed to exercise the Mac build and report remaining issues.
+
+Thank you to the testers who helped with this release. Your help is greatly appreciated!
 
 This is an independent, actively developed client. Some behavior and asset support may differ from the official Windows client, and compatibility can vary across dreams and custom patches. Please report reproducible bugs or feature requests on [GitHub Issues](https://github.com/morganlowe/native-furcadia/issues) with your OS and relevant log output (never attach passwords or private credentials).
 
