@@ -9,6 +9,16 @@ use std::sync::{
     mpsc, Arc,
 };
 
+fn status_notifier_bus_name(pid: u32) -> String {
+    let app_id = std::env::var("FLATPAK_ID").ok();
+    status_notifier_bus_name_for_app_id(app_id.as_deref(), pid)
+}
+
+fn status_notifier_bus_name_for_app_id(app_id: Option<&str>, pid: u32) -> String {
+    let namespace = app_id.filter(|id| !id.is_empty()).unwrap_or("org.kde");
+    format!("{namespace}.StatusNotifierItem-{pid}-1")
+}
+
 /// User action triggered from the system tray icon or its context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -142,7 +152,7 @@ where
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{png_to_sni_alert_pixmap, png_to_sni_pixmap, TrayAction};
+    use super::{png_to_sni_alert_pixmap, png_to_sni_pixmap, status_notifier_bus_name, TrayAction};
     use std::collections::HashMap;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
@@ -466,7 +476,7 @@ mod linux {
             .collect();
         let attention = Arc::new(AtomicBool::new(false));
         let blink_on = Arc::new(AtomicBool::new(false));
-        let bus_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+        let bus_name = status_notifier_bus_name(std::process::id());
         let item = StatusNotifierItem {
             tx: tx.clone(),
             notify: Arc::clone(&notify),
@@ -556,6 +566,18 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatpak_status_notifier_uses_the_app_owned_bus_namespace() {
+        assert_eq!(
+            status_notifier_bus_name_for_app_id(Some("io.github.morganlowe.FurcadiaNative"), 42),
+            "io.github.morganlowe.FurcadiaNative.StatusNotifierItem-42-1",
+        );
+        assert_eq!(
+            status_notifier_bus_name_for_app_id(None, 42),
+            "org.kde.StatusNotifierItem-42-1",
+        );
+    }
 
     #[test]
     fn png_to_sni_pixmap_converts_embedded_icon() {
