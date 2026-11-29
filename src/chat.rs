@@ -237,7 +237,12 @@ fn push_text(spans: &mut Vec<ChatSpan>, text: &str, style: &ChatStyle) {
 
 fn find_plain_url(text: &str) -> Option<(usize, usize)> {
     for (idx, _) in text.char_indices() {
-        let prefix_len = if text[idx..].get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        let prefix_len = if text[idx..]
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("furc://"))
+        {
+            7
+        } else if text[idx..].get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
             8
         } else if text[idx..].get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
             7
@@ -474,6 +479,32 @@ mod tests {
             s,
             ChatSpan::Text { text, style } if text == "Click here" && style.link.as_deref() == Some("http://www.furcadia.com/email.html")
         )));
+    }
+
+    #[test]
+    fn auto_links_plain_furc_dream_urls_and_keeps_trailing_punctuation_out() {
+        let parsed = parse_chat_line("Join furc://thedragonstongue, then furc://example/");
+        let links: Vec<_> = parsed
+            .spans
+            .iter()
+            .filter_map(|span| match span {
+                ChatSpan::Text { text, style } => {
+                    style.link.as_deref().map(|url| (text.as_str(), url))
+                }
+                ChatSpan::Image { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("furc://thedragonstongue", "furc://thedragonstongue"),
+                ("furc://example/", "furc://example/")
+            ]
+        );
+        assert_eq!(
+            parsed.to_plain_text(),
+            "Join furc://thedragonstongue, then furc://example/"
+        );
     }
 
     #[test]

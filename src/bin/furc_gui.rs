@@ -37,6 +37,8 @@ const MAX_CHAT_LINES: usize = 3000;
 const MAX_LZW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 /// Upper bound on decompressed bzip2 asset bytes in the GUI (32 MiB).
 const MAX_BZIP2_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+/// Minimum delay before retrying a failed stock or dynamic species download.
+const SPECIES_DOWNLOAD_RETRY_DELAY: Duration = Duration::from_secs(15);
 
 /// Appends a [`ChatLine`] to a log vector while keeping memory bounded to [`MAX_CHAT_LINES`].
 fn push_bounded_chat_line(log: &mut Vec<ChatLine>, line: ChatLine) {
@@ -896,6 +898,39 @@ fn render_player_menu_buttons(
 
 fn wire_player_name(name: &str) -> String {
     name.trim().replace(' ', "|")
+}
+
+fn dream_download_matches(expected: Option<&str>, received: &str) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    let expected = expected.trim().trim_end_matches(".map");
+    let received = received.trim().trim_end_matches(".map");
+    !expected.is_empty() && expected.eq_ignore_ascii_case(received)
+}
+
+fn species_download_retry_ready(retry_after: Option<Instant>, now: Instant) -> bool {
+    retry_after.is_none_or(|retry_at| now >= retry_at)
+}
+
+fn capture_tab_for_name_overlay(raw_input: &mut egui::RawInput, tab_held: &mut bool) {
+    if !raw_input.focused {
+        *tab_held = false;
+    }
+    let focused = raw_input.focused;
+    raw_input.events.retain(|event| {
+        if let egui::Event::Key {
+            key: egui::Key::Tab,
+            pressed,
+            ..
+        } = event
+        {
+            *tab_held = *pressed && focused;
+            false
+        } else {
+            true
+        }
+    });
 }
 
 fn sanitized_log_character_name(name: &str) -> String {
@@ -2075,6 +2110,12 @@ struct BackgroundSession {
     main_chat_draft: String,
     pending_whisper_echoes: Vec<(String, String, Instant)>,
     current_dream_dir: Option<std::path::PathBuf>,
+    current_dream_url: Option<String>,
+    pending_dream_modern: Option<bool>,
+    pending_dream_name: Option<String>,
+    pending_dream_received_bytes: u64,
+    pending_dream_total_bytes: Option<u64>,
+    pending_dream_stage: String,
     cam_offset: Vec2,
     unread_count: usize,
     cookies_collected: Option<u32>,
@@ -2132,6 +2173,7 @@ struct FurcadiaApp {
     dragging_whisper_tab: Option<usize>,
     active_char_tab_pos: usize,
     dragging_char_tab: Option<usize>,
+    tab_show_names_held: bool,
 
     sidebar_tab: SidebarTab,
     theme: DreamTheme,
@@ -2173,6 +2215,8 @@ struct FurcadiaApp {
     wall_caches: HashMap<usize, FoxSpriteCache>,
     species_caches: HashMap<usize, FoxSpriteCache>,
     pending_species_downloads: std::collections::HashSet<usize>,
+    species_download_checked: std::collections::HashSet<usize>,
+    species_download_retry_after: HashMap<usize, Instant>,
     pending_stock_patch_downloads: std::collections::HashSet<StockPatchSlot>,
     dynamic_avatars: HashMap<u16, (usize, bool)>,
     dynamic_avatar_server: Option<char>,
@@ -2518,6 +2562,7 @@ impl FurcadiaApp {
             dragging_whisper_tab: None,
             active_char_tab_pos: 0,
             dragging_char_tab: None,
+            tab_show_names_held: false,
             sidebar_tab: SidebarTab::Move,
             theme: match cfg.theme.as_str() {
                 "DragonHoard" => DreamTheme::DragonHoard,
@@ -2561,6 +2606,8 @@ impl FurcadiaApp {
             wall_caches,
             species_caches: HashMap::new(),
             pending_species_downloads: std::collections::HashSet::new(),
+            species_download_checked: std::collections::HashSet::new(),
+            species_download_retry_after: HashMap::new(),
             pending_stock_patch_downloads: std::collections::HashSet::new(),
             dynamic_avatars: HashMap::new(),
             dynamic_avatar_server: None,
@@ -3477,6 +3524,8 @@ impl FurcadiaApp {
     fn reset_avatar_memory_caches(&mut self) {
         self.species_caches.clear();
         self.pending_species_downloads.clear();
+        self.species_download_checked.clear();
+        self.species_download_retry_after.clear();
         self.char_portraits.clear();
         self.custom_portrait_rgba.clear();
         self.custom_portrait_textures.clear();
@@ -3744,6 +3793,13 @@ impl FurcadiaApp {
         let old_pending_whisper_echoes = std::mem::take(&mut self.pending_whisper_echoes);
         self.chat_input.clear();
         let old_dream_dir = self.current_dream_dir.take();
+        let old_dream_url = self.current_dream_url.take();
+        let old_pending_dream_modern = self.pending_dream_modern.take();
+        let old_pending_dream_name = self.pending_dream_name.take();
+        let old_pending_dream_received_bytes =
+            std::mem::take(&mut self.pending_dream_received_bytes);
+        let old_pending_dream_total_bytes = self.pending_dream_total_bytes.take();
+        let old_pending_dream_stage = std::mem::take(&mut self.pending_dream_stage);
         let old_status = std::mem::replace(&mut self.status_text, "Disconnected".to_owned());
         let old_connected = std::mem::replace(&mut self.is_connected, false);
         let old_cam = std::mem::replace(&mut self.cam_offset, Vec2::ZERO);
@@ -3775,6 +3831,12 @@ impl FurcadiaApp {
                 main_chat_draft: old_main_chat_draft,
                 pending_whisper_echoes: old_pending_whisper_echoes,
                 current_dream_dir: old_dream_dir,
+                current_dream_url: old_dream_url,
+                pending_dream_modern: old_pending_dream_modern,
+                pending_dream_name: old_pending_dream_name,
+                pending_dream_received_bytes: old_pending_dream_received_bytes,
+                pending_dream_total_bytes: old_pending_dream_total_bytes,
+                pending_dream_stage: old_pending_dream_stage,
                 cam_offset: old_cam,
                 unread_count: 0,
                 cookies_collected: old_cookies_collected,
@@ -3860,10 +3922,17 @@ impl FurcadiaApp {
         self.cookies_total = target.cookies_total;
         if self.current_dream_dir != target.current_dream_dir {
             self.clear_dream_patches();
-            if let Some(dir) = target.current_dream_dir {
-                self.load_dream_dir(&dir);
+            if let Some(dir) = target.current_dream_dir.as_ref() {
+                self.load_dream_dir(dir);
             }
         }
+        self.current_dream_dir = target.current_dream_dir;
+        self.current_dream_url = target.current_dream_url;
+        self.pending_dream_modern = target.pending_dream_modern;
+        self.pending_dream_name = target.pending_dream_name;
+        self.pending_dream_received_bytes = target.pending_dream_received_bytes;
+        self.pending_dream_total_bytes = target.pending_dream_total_bytes;
+        self.pending_dream_stage = target.pending_dream_stage;
         self.ensure_stock_patches_for_current_map();
         self.cam_offset = target.cam_offset;
         self.to_net = target.to_net;
@@ -4042,6 +4111,68 @@ impl FurcadiaApp {
                     }
                     NetToUi::StockPatchDownloaded { slot, archive } => {
                         stock_patch_downloads.push((slot, archive));
+                    }
+                    NetToUi::DreamDownloadProgress {
+                        map_name,
+                        received_bytes,
+                        total_bytes,
+                        stage,
+                    } => {
+                        if !dream_download_matches(sess.pending_dream_name.as_deref(), &map_name) {
+                            continue;
+                        }
+                        sess.pending_dream_received_bytes = received_bytes;
+                        if total_bytes.is_some() {
+                            sess.pending_dream_total_bytes = total_bytes;
+                        }
+                        sess.pending_dream_stage = stage;
+                    }
+                    NetToUi::DreamDownloaded {
+                        map_name,
+                        path,
+                        dream_dir,
+                    } => {
+                        if !dream_download_matches(sess.pending_dream_name.as_deref(), &map_name) {
+                            continue;
+                        }
+                        sess.pending_dream_name = None;
+                        sess.pending_dream_received_bytes = 0;
+                        sess.pending_dream_total_bytes = None;
+                        sess.pending_dream_stage.clear();
+                        sess.current_dream_dir = dream_dir;
+                        match FurcadiaMap::load(&path) {
+                            Ok(map) => {
+                                sess.world.map_name = Some(map_name);
+                                let modern = sess
+                                    .pending_dream_modern
+                                    .take()
+                                    .unwrap_or(sess.world.is_modern);
+                                sess.world.attach_map(map);
+                                if modern {
+                                    sess.world.is_modern = true;
+                                }
+                            }
+                            Err(err) => {
+                                sess.pending_dream_modern = None;
+                                push_bounded_chat_line(
+                                    &mut sess.chat_log,
+                                    parse_chat_line(&format!(
+                                        "<font color='warning'>Failed to load downloaded dream map: {err}</font>"
+                                    )),
+                                );
+                            }
+                        }
+                    }
+                    NetToUi::DreamError(msg) => {
+                        sess.pending_dream_name = None;
+                        sess.pending_dream_received_bytes = 0;
+                        sess.pending_dream_total_bytes = None;
+                        sess.pending_dream_stage.clear();
+                        sess.pending_dream_modern = None;
+                        push_bounded_chat_line(
+                            &mut sess.chat_log,
+                            parse_chat_line(&format!("<font color='warning'>{msg}</font>")),
+                        );
                     }
                     _ => {}
                 }
@@ -5015,7 +5146,7 @@ impl FurcadiaApp {
                 let dplayer_id = file_id - DYNAMIC_AVATAR_CACHE_BASE;
                 let cached = AssetLocator::species_cache_dir()
                     .map(|d| d.join(format!("dplayer{dplayer_id}.fox")))
-                    .filter(|p| p.is_file());
+                    .filter(|p| p.is_file() && FoxArchive::load(p).is_ok());
                 if let Some(cached_p) = cached {
                     let mut tmp =
                         FoxSpriteCache::from_dream_only(&cached_p, &format!("dplayer_{dplayer_id}"));
@@ -5084,26 +5215,35 @@ impl FurcadiaApp {
             .get(&file_id)
             .is_some_and(FoxSpriteCache::is_loaded);
         if file_id >= DYNAMIC_AVATAR_CACHE_BASE {
-            if self.pending_species_downloads.insert(file_id) {
+            let retry_ready = species_download_retry_ready(
+                self.species_download_retry_after.get(&file_id).copied(),
+                Instant::now(),
+            );
+            let should_check = !is_loaded || !self.species_download_checked.contains(&file_id);
+            if retry_ready && should_check && self.pending_species_downloads.insert(file_id) {
+                self.species_download_checked.insert(file_id);
                 let dplayer_id = file_id - DYNAMIC_AVATAR_CACHE_BASE;
                 let cached = AssetLocator::species_cache_dir()
                     .map(|d| d.join(format!("dplayer{dplayer_id}.fox")))
-                    .filter(|p| p.is_file());
+                    .filter(|p| p.is_file() && FoxArchive::load(p).is_ok());
                 let _ = self.to_net.send(UiToNet::DownloadSpecies {
                     file_id,
                     server_code: self.dynamic_avatar_server,
                     if_newer_than: cached,
                 });
             }
-        } else if !is_loaded
-            && ((1..1000).contains(&file_id) || (1001..=1004).contains(&file_id))
-            && self.pending_species_downloads.insert(file_id)
-        {
-            let _ = self.to_net.send(UiToNet::DownloadSpecies {
-                file_id,
-                server_code: None,
-                if_newer_than: None,
-            });
+        } else if !is_loaded && ((1..1000).contains(&file_id) || (1001..=1004).contains(&file_id)) {
+            let retry_ready = species_download_retry_ready(
+                self.species_download_retry_after.get(&file_id).copied(),
+                Instant::now(),
+            );
+            if retry_ready && self.pending_species_downloads.insert(file_id) {
+                let _ = self.to_net.send(UiToNet::DownloadSpecies {
+                    file_id,
+                    server_code: None,
+                    if_newer_than: None,
+                });
+            }
         }
         if is_loaded {
             file_id
@@ -5116,7 +5256,14 @@ impl FurcadiaApp {
                 } else {
                     FoxSpriteCache::load(&self.assets, "species1.fox", "species_1")
                 };
-                if !c1.is_loaded() && self.pending_species_downloads.insert(1) {
+                let retry_ready = species_download_retry_ready(
+                    self.species_download_retry_after.get(&1).copied(),
+                    Instant::now(),
+                );
+                if !c1.is_loaded()
+                    && retry_ready
+                    && self.pending_species_downloads.insert(1)
+                {
                     let _ = self.to_net.send(UiToNet::DownloadSpecies {
                         file_id: 1,
                         server_code: None,
@@ -6630,12 +6777,8 @@ impl FurcadiaApp {
                     total_bytes,
                     stage,
                 } => {
-                    if let Some(expected) = self.pending_dream_name.as_deref() {
-                        let e = expected.trim().trim_end_matches(".map");
-                        let m = map_name.trim().trim_end_matches(".map");
-                        if !e.is_empty() && !e.eq_ignore_ascii_case(m) {
-                            continue;
-                        }
+                    if !dream_download_matches(self.pending_dream_name.as_deref(), &map_name) {
+                        continue;
                     }
                     self.pending_dream_received_bytes = received_bytes;
                     if total_bytes.is_some() {
@@ -6662,12 +6805,8 @@ impl FurcadiaApp {
                     path,
                     dream_dir,
                 } => {
-                    if let Some(expected) = self.pending_dream_name.as_deref() {
-                        let e = expected.trim().trim_end_matches(".map");
-                        let m = map_name.trim().trim_end_matches(".map");
-                        if !e.is_empty() && !e.eq_ignore_ascii_case(m) {
-                            continue;
-                        }
+                    if !dream_download_matches(self.pending_dream_name.as_deref(), &map_name) {
+                        continue;
                     }
                     self.pending_dream_name = None;
                     self.pending_dream_received_bytes = 0;
@@ -6734,6 +6873,7 @@ impl FurcadiaApp {
                     self.apply_stock_patch_downloaded(slot, archive);
                 }
                 NetToUi::SpeciesDownloaded { file_id, path } => {
+                    self.pending_species_downloads.remove(&file_id);
                     if let Some(p) = path {
                         self.cache_usage = None;
                         let prefix = if file_id >= DYNAMIC_AVATAR_CACHE_BASE {
@@ -6771,10 +6911,23 @@ impl FurcadiaApp {
                             }
                         }
                         if cache.is_loaded() {
+                            self.species_download_retry_after.remove(&file_id);
                             self.species_caches.insert(file_id, cache);
                             self.char_portraits.clear();
                             self.invalidate_looked_card_textures();
+                        } else {
+                            self.species_download_retry_after.insert(
+                                file_id,
+                                Instant::now() + SPECIES_DOWNLOAD_RETRY_DELAY,
+                            );
+                            ctx.request_repaint_after(SPECIES_DOWNLOAD_RETRY_DELAY);
                         }
+                    } else {
+                        self.species_download_retry_after.insert(
+                            file_id,
+                            Instant::now() + SPECIES_DOWNLOAD_RETRY_DELAY,
+                        );
+                        ctx.request_repaint_after(SPECIES_DOWNLOAD_RETRY_DELAY);
                     }
                 }
                 NetToUi::PortraitDownloaded { portrait_id, rgba, remappable } => {
@@ -7735,14 +7888,15 @@ fn classify_chat_input(
     } else if raw.starts_with('=') {
         // Channel broadcasts (=talz, =news, =fun, etc.)
         ClientCommand::Raw(raw.to_owned())
-    } else if raw.starts_with(':') && is_whisper_colon_emote(raw) {
+    } else if is_whisper_emote(raw) {
+        let emote = normalize_emote_trigger(raw);
         if let Some(peer) = active_whisper_peer.filter(|_| whisper_emote_in_whisper) {
             ClientCommand::Whisper {
                 target: wire_player_name(peer),
-                message: raw.to_owned(),
+                message: emote,
             }
         } else {
-            ClientCommand::Raw(raw.to_owned())
+            ClientCommand::Raw(emote)
         }
     } else if FurcadiaApp::is_bare_furcadia_command(raw) {
         if is_hyphenated_speech_furcadia_command(raw) {
@@ -7908,6 +8062,10 @@ impl FurcadiaApp {
 }
 
 impl eframe::App for FurcadiaApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        capture_tab_for_name_overlay(raw_input, &mut self.tab_show_names_held);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_font_settings(ctx);
         self.poll_tray_events(ctx);
@@ -9056,7 +9214,7 @@ impl FurcadiaApp {
                     }
                 }
             });
-            if ui.checkbox(&mut self.show_avatar_names, "Show names above avatars (Tab)").changed() {
+            if ui.checkbox(&mut self.show_avatar_names, "Always show names above avatars (hold Tab to show temporarily)").changed() {
                 self.save_config();
             }
             if ui.checkbox(&mut self.limit_view_range, "Furcadia Default mode (1× 624 × 352 view)").changed() {
@@ -10025,7 +10183,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                             }
 
                             ui.add_space(12.0);
-                            ui.label(RichText::new("Select Costume").color(GOLD).size(15.0));
+                            ui.label(RichText::new("Last Appearance").color(GOLD).size(15.0));
                             egui::Frame::none()
                                 .fill(INPUT_PURPLE)
                                 .stroke(Stroke::new(1.0_f32, GOLD_DIM))
@@ -10033,12 +10191,24 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label("Last appearance");
                                     if let Some(ch) = self.selected_character() {
                                         ui.label(
                                             RichText::new(format!("Colors: {}", ch.colors))
                                                 .size(11.0)
                                                 .color(Color32::LIGHT_GRAY),
+                                        );
+                                        let desc = unescape_html(&ch.desc);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(if desc.trim().is_empty() {
+                                                    "No saved description".to_owned()
+                                                } else {
+                                                    desc
+                                                })
+                                                .size(12.0)
+                                                .color(Color32::from_rgb(220, 214, 232)),
+                                            )
+                                            .wrap(),
                                         );
                                     }
                                 });
@@ -11370,6 +11540,13 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 );
                             }
                             ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .button("Choose Costume")
+                                    .on_hover_text("Open Furcadia's costume selector (`costume)")
+                                    .clicked()
+                                {
+                                    self.send_raw_cmd("costume");
+                                }
                                 if ui.button("Cycle Wings").on_hover_text("Cycle owned wings (`wings)").clicked() {
                                     self.send_raw_cmd("wings");
                                 }
@@ -11851,7 +12028,6 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
     fn handle_in_game_hotkeys(&mut self, ctx: &egui::Context) {
         let mut raw_cmd: Option<&'static str> = None;
         let mut send_who = false;
-        let mut toggle_names = false;
         let mut toggle_sound = false;
         let mut toggle_music = false;
         let mut test_sound = false;
@@ -11878,8 +12054,6 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                 clear_input = true;
             } else if i.key_pressed(egui::Key::F1) || (!wants_text && ctrl && i.key_pressed(egui::Key::Z)) {
                 toggle_help = true;
-            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
-                toggle_names = true;
             } else if i.key_pressed(egui::Key::F2) || (ctrl && i.key_pressed(egui::Key::G)) {
                 raw_cmd = Some("get");
             } else if i.key_pressed(egui::Key::F3) || (ctrl && i.key_pressed(egui::Key::U)) {
@@ -12011,10 +12185,6 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                 self.chat_input = format!("/\"{}\" ", self.last_received_whisper_from);
             }
             _ => {}
-        }
-        if toggle_names {
-            self.show_avatar_names = !self.show_avatar_names;
-            self.save_config();
         }
         if toggle_sound {
             self.sound_enabled = !self.sound_enabled;
@@ -12237,7 +12407,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                     }
                     if ui
                         .selectable_label(self.show_avatar_names, "Names")
-                        .on_hover_text("Toggle names (Tab)")
+                        .on_hover_text("Toggle persistent name labels; hold Tab for temporary labels")
                         .clicked()
                     {
                         self.show_avatar_names = !self.show_avatar_names;
@@ -13933,7 +14103,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
         for badge in &name_badges {
             let is_highlighted =
                 prev_hover_uid == Some(badge.uid) || ctx_menu_uid == Some(badge.uid);
-            let show_this = self.show_avatar_names || is_highlighted;
+            let show_this = self.show_avatar_names || self.tab_show_names_held || is_highlighted;
             if !show_this {
                 continue;
             }
@@ -16178,10 +16348,12 @@ fn extract_outgoing_whisper_echo(plain: &str) -> Option<(String, String)> {
 
 /// Formats a whisper line for a dedicated peer whisper tab/window in regular chat style
 /// (stripping the `[ You whisper "..." to Peer . ]` / `[ Peer whispers, "..." to you. ]` wrapper).
-fn is_whisper_colon_emote(text: &str) -> bool {
-    let Some(rest) = text.trim().strip_prefix(':') else {
+fn is_whisper_emote(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some(trigger) = trimmed.chars().next().filter(|ch| matches!(ch, ':' | ';')) else {
         return false;
     };
+    let rest = &trimmed[trigger.len_utf8()..];
     let rest = rest.trim_start();
     if rest.is_empty() {
         return false;
@@ -16207,6 +16379,15 @@ fn is_whisper_colon_emote(text: &str) -> bool {
         }
     }
     stripped.len() >= 2
+}
+
+fn normalize_emote_trigger(text: &str) -> String {
+    let trimmed = text.trim_start();
+    let leading_space_len = text.len() - trimmed.len();
+    let Some(body) = trimmed.strip_prefix(';') else {
+        return text.to_owned();
+    };
+    format!("{}:{body}", &text[..leading_space_len])
 }
 
 fn format_whisper_tab_line(
@@ -16273,8 +16454,8 @@ fn format_whisper_tab_line(
         "<name shortname='{short_name_attr}'>{}</name>",
         escape_html(&speaker_disp)
     );
-    if is_whisper_colon_emote(trimmed) {
-        let emote = trimmed.strip_prefix(':').unwrap_or(trimmed);
+    if is_whisper_emote(trimmed) {
+        let emote = &trimmed[1..];
         let emote_body = emote.trim_start();
         let sep = if emote_body.starts_with('\x27') { "" } else { " " };
         let line_html = format!(
@@ -19189,6 +19370,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dream_download_events_only_match_the_session_pending_dream() {
+        assert!(dream_download_matches(Some("DragonTongue"), "dragontongue.map"));
+        assert!(!dream_download_matches(Some("DragonTongue"), "OtherDream"));
+        assert!(!dream_download_matches(None, "DragonTongue"));
+    }
+
+    #[test]
+    fn tab_is_captured_for_hold_to_show_names() {
+        let mut input = egui::RawInput::default();
+        let mut held = false;
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: Some(egui::Key::Tab),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        capture_tab_for_name_overlay(&mut input, &mut held);
+        assert!(held);
+        assert!(input.events.is_empty());
+
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: Some(egui::Key::Tab),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        capture_tab_for_name_overlay(&mut input, &mut held);
+        assert!(!held);
+        assert!(input.events.is_empty());
+    }
+
+    #[test]
+    fn failed_species_download_retry_waits_for_backoff() {
+        let now = Instant::now();
+        assert!(species_download_retry_ready(None, now));
+        assert!(!species_download_retry_ready(
+            Some(now + Duration::from_secs(1)),
+            now
+        ));
+        assert!(species_download_retry_ready(
+            Some(now + Duration::from_secs(1)),
+            now + Duration::from_secs(1)
+        ));
+    }
+
+    #[test]
     fn split_emote_quotes_handles_multiple_spoken_segments() {
         let input = r#"moves to find a seat and smiles. "Hey what's up?" the beast says as he smiles to everyone then licks his lips. "Why hello, ladies." he winks to the females across the way"#;
         let parts = split_emote_quotes(input);
@@ -19219,6 +19448,12 @@ mod tests {
         let fallback = parse_chat_line(plain);
         let formatted = format_whisper_tab_line("Amala|Devi", "Alty Bunnie", plain, &fallback);
         assert_eq!(formatted.to_plain_text(), "Alty Bunnie shivers and waves.");
+
+        let semicolon = r#"[ Alty Bunnie whispers, ";licks her lips." to you. ]"#;
+        let fallback = parse_chat_line(semicolon);
+        let formatted =
+            format_whisper_tab_line("Amala|Devi", "Alty Bunnie", semicolon, &fallback);
+        assert_eq!(formatted.to_plain_text(), "Alty Bunnie licks her lips.");
     }
 
     #[test]
@@ -19968,6 +20203,34 @@ mod tests {
             ..base
         };
         assert!(!should_highlight_brackets(&linked));
+    }
+
+    #[test]
+    fn semicolon_emotes_route_like_colon_emotes() {
+        for trigger in [':', ';'] {
+            let emote = format!("{trigger} smiles and waves");
+            let wire_emote = format!(":{}", &emote[1..]);
+            let (main_cmd, _) = classify_chat_input(&emote, None, false);
+            assert!(matches!(main_cmd, ClientCommand::Raw(ref text) if text == &wire_emote));
+
+            let (whisper_cmd, _) = classify_chat_input(&emote, Some("Aeryx"), true);
+            assert!(matches!(
+                whisper_cmd,
+                ClientCommand::Whisper { ref target, ref message }
+                    if target == "Aeryx" && message == &wire_emote
+            ));
+        }
+
+        assert!(matches!(
+            classify_chat_input(";bark", None, false).0,
+            ClientCommand::Raw(ref text) if text == ":bark"
+        ));
+
+        let (ordinary, _) = classify_chat_input(";-)", Some("Aeryx"), true);
+        assert!(matches!(
+            ordinary,
+            ClientCommand::Whisper { ref message, .. } if message == ";-)"
+        ));
     }
 
     #[test]

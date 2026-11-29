@@ -244,10 +244,11 @@ fn format_furcadia_timestamp(ymd_hms: (i32, u32, u32, u32, u32, u32)) -> String 
     format!("{m:02}/{d:02}/{:02} {hh:02}:{mm:02}:{ss:02}", y.rem_euclid(100))
 }
 
-fn is_whisper_colon_emote(body: &str) -> bool {
-    let Some(rest) = body.strip_prefix(':') else {
+fn is_whisper_emote(body: &str) -> bool {
+    let Some(trigger) = body.chars().next().filter(|ch| matches!(ch, ':' | ';')) else {
         return false;
     };
+    let rest = &body[trigger.len_utf8()..];
     let rest = rest.trim_start();
     if rest.is_empty() {
         return false;
@@ -325,8 +326,9 @@ pub fn format_whisper_log_text(character: &str, peer: &str, text: &str) -> Strin
         || lower.starts_with(&format!("{speaker_space}'"))
         || lower.starts_with(&format!("{speaker_pipe}'"));
 
-    if is_whisper_colon_emote(trimmed) {
-        let emote_body = trimmed.strip_prefix(':').unwrap_or(trimmed).trim_start();
+    if is_whisper_emote(trimmed) {
+        let emote_body = &trimmed[1..];
+        let emote_body = emote_body.trim_start();
         let sep = if emote_body.starts_with('\'') { "" } else { " " };
         format!("* {speaker_disp}{sep}{emote_body}")
     } else if is_name_prefixed_emote {
@@ -1045,6 +1047,14 @@ mod tests {
                 "Amala|Devi",
                 "Aeryx",
                 "[ You whisper \":licks her lips slowly.\" to Aeryx. ]"
+            ),
+            "* Amala Devi licks her lips slowly."
+        );
+        assert_eq!(
+            format_whisper_log_text(
+                "Amala|Devi",
+                "Aeryx",
+                "[ You whisper \";licks her lips slowly.\" to Aeryx. ]"
             ),
             "* Amala Devi licks her lips slowly."
         );
