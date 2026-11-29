@@ -16428,6 +16428,7 @@ fn desctag_index_for_code(ch: char) -> Option<usize> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum InlineChatPart<'a> {
     Text(&'a str),
     Smiley { idx: usize, code: char },
@@ -16444,8 +16445,8 @@ fn split_inline_chat_codes(s: &str) -> Vec<InlineChatPart<'_>> {
         // this case-sensitive and require a token boundary so `:Decides`
         // remains ordinary emote text instead of becoming a face plus text.
         if bytes[i] == b':'
-            && bytes[i + 1] == b'D'
-            && (i + 2 == bytes.len() || !bytes[i + 2].is_ascii_alphabetic())
+            && bytes.get(i + 1) == Some(&b'D')
+            && !bytes.get(i + 2).is_some_and(u8::is_ascii_alphabetic)
         {
             if i > last {
                 parts.push(InlineChatPart::Text(&s[last..i]));
@@ -19870,6 +19871,74 @@ mod tests {
                 ("[ooc: \"test\"]", ChatSegmentKind::Bracketed),
             ]
         );
+    }
+
+    #[test]
+    fn split_inline_chat_codes_handles_trailing_colon_and_smiley_boundaries() {
+        let d_idx = smiley_index_for_code('D').unwrap();
+        for s in [":", " [Picture:", "] [F-List:"] {
+            assert_eq!(split_inline_chat_codes(s), vec![InlineChatPart::Text(s)]);
+        }
+        assert_eq!(
+            split_inline_chat_codes(":D"),
+            vec![InlineChatPart::Smiley {
+                idx: d_idx,
+                code: 'D'
+            }]
+        );
+        assert_eq!(
+            split_inline_chat_codes("hi :D!"),
+            vec![
+                InlineChatPart::Text("hi "),
+                InlineChatPart::Smiley {
+                    idx: d_idx,
+                    code: 'D'
+                },
+                InlineChatPart::Text("!"),
+            ]
+        );
+        assert_eq!(
+            split_inline_chat_codes(":Decides"),
+            vec![InlineChatPart::Text(":Decides")]
+        );
+    }
+
+    #[test]
+    fn parse_and_split_description_with_labeled_urls_does_not_panic() {
+        let line = furcadia_client::parse_chat_line(
+            "> [WIP] [Picture:https://e621.net/post/show/540778] [F-List:https://www.f-list.net/c/alexia%20whitetail]",
+        );
+        let mut links = Vec::new();
+        let mut bracketed_segments = Vec::new();
+
+        for span in &line.spans {
+            if let furcadia_client::ChatSpan::Text { text, style } = span {
+                if let Some(url) = &style.link {
+                    links.push(url.as_str());
+                }
+                let highlight_brackets =
+                    should_highlight_brackets(style) && text.contains('[') && text.contains(']');
+                if highlight_brackets {
+                    for (seg, kind) in split_chat_segments(text, false, true) {
+                        if kind == ChatSegmentKind::Bracketed {
+                            bracketed_segments.push(seg);
+                        }
+                        let _ = split_inline_chat_codes(seg);
+                    }
+                } else {
+                    let _ = split_inline_chat_codes(text);
+                }
+            }
+        }
+
+        assert_eq!(
+            links,
+            vec![
+                "https://e621.net/post/show/540778",
+                "https://www.f-list.net/c/alexia%20whitetail",
+            ]
+        );
+        assert_eq!(bracketed_segments, vec!["[WIP]"]);
     }
 
     #[test]
