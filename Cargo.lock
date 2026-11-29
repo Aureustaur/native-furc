@@ -1153,10 +1153,12 @@ dependencies = [
 
 [[package]]
 name = "furcadia-client"
-version = "2.3.0"
+version = "3.0.0"
 dependencies = [
  "bzip2-rs",
+ "crc32fast",
  "eframe",
+ "flate2",
  "image",
  "lzma-rs",
  "openssl",

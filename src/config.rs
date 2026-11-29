@@ -43,6 +43,8 @@ pub struct ClientConfig {
     pub flash_taskbar_on_main_chat: bool,
     pub blink_tray_on_alert: bool,
     pub mention_nicknames: String,
+    /// Comma-separated mention nicknames keyed by normalized character shortname.
+    pub mention_nicknames_by_character: std::collections::BTreeMap<String, String>,
     pub sound_enabled: bool,
     pub music_enabled: bool,
     pub minimize_to_tray: bool,
@@ -128,6 +130,7 @@ impl Default for ClientConfig {
             flash_taskbar_on_main_chat: false,
             blink_tray_on_alert: true,
             mention_nicknames: String::new(),
+            mention_nicknames_by_character: std::collections::BTreeMap::new(),
             sound_enabled: true,
             music_enabled: false,
             minimize_to_tray: false,
@@ -328,6 +331,10 @@ impl ClientConfig {
         self.flash_taskbar_on_main_chat = shared.flash_taskbar_on_main_chat;
         self.blink_tray_on_alert = shared.blink_tray_on_alert;
         self.mention_nicknames = shared.mention_nicknames.clone();
+        for (character, nicknames) in &shared.mention_nicknames_by_character {
+            self.mention_nicknames_by_character
+                .insert(character.clone(), nicknames.clone());
+        }
         self.sound_enabled = shared.sound_enabled;
         self.music_enabled = shared.music_enabled;
         self.minimize_to_tray = shared.minimize_to_tray;
@@ -464,6 +471,21 @@ impl ClientConfig {
                     "flash_taskbar_on_main_chat" => cfg.flash_taskbar_on_main_chat = v.trim() == "true",
                     "blink_tray_on_alert" => cfg.blink_tray_on_alert = v.trim() != "false",
                     "mention_nicknames" => cfg.mention_nicknames = v.trim().to_owned(),
+                    "mention_nickname_character" => {
+                        if let Some((name, nicknames)) = v.split_once('|') {
+                            let key: String = name
+                                .chars()
+                                .filter(|c| c.is_ascii_alphanumeric())
+                                .map(|c| c.to_ascii_lowercase())
+                                .collect();
+                            if !key.is_empty() {
+                                cfg.mention_nicknames_by_character.insert(
+                                    key,
+                                    nicknames.trim().replace(['\r', '\n'], ","),
+                                );
+                            }
+                        }
+                    }
                     "sound_enabled" => cfg.sound_enabled = v.trim() != "false",
                     "music_enabled" => cfg.music_enabled = v.trim() == "true",
                     "minimize_to_tray" => cfg.minimize_to_tray = v.trim() == "true",
@@ -636,6 +658,22 @@ impl ClientConfig {
         if !cfg.remember_password {
             cfg.password.clear();
         }
+        let character_key: String = cfg
+            .character
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if cfg.mention_nicknames_by_character.is_empty() && !character_key.is_empty() {
+            // Migrate the former single-list setting to the character it belonged to.
+            cfg.mention_nicknames_by_character
+                .insert(character_key.clone(), cfg.mention_nicknames.clone());
+        }
+        if let Some(nicknames) = cfg.mention_nicknames_by_character.get(&character_key) {
+            cfg.mention_nicknames = nicknames.clone();
+        } else if !cfg.mention_nicknames_by_character.is_empty() {
+            cfg.mention_nicknames.clear();
+        }
         cfg
     }
 
@@ -660,7 +698,7 @@ impl ClientConfig {
             .map(|(k, v)| format!("{k}:{v}"))
             .collect::<Vec<_>>()
             .join(",");
-        format!(
+        let mut serialized = format!(
             "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\n",
             self.remember_email,
             self.remember_password,
@@ -735,13 +773,33 @@ impl ClientConfig {
             self.window_height,
             self.window_maximized,
             portraits_str
-        )
+        );
+        for (character, nicknames) in &self.mention_nicknames_by_character {
+            let key: String = character
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            if !key.is_empty() {
+                serialized.push_str(&format!(
+                    "mention_nickname_character={key}|{}\n",
+                    nicknames.replace(['\r', '\n'], ",")
+                ));
+            }
+        }
+        serialized
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_to_tray_is_opt_in_when_no_preference_is_saved() {
+        assert!(!ClientConfig::default().close_to_tray);
+        assert!(!ClientConfig::parse("character=Amala\n").close_to_tray);
+    }
 
     #[test]
     fn config_roundtrip() {
@@ -766,6 +824,10 @@ mod tests {
             flash_taskbar_on_main_chat: true,
             blink_tray_on_alert: false,
             mention_nicknames: "Aur, Bear".into(),
+            mention_nicknames_by_character: std::collections::BTreeMap::from([
+                ("tactful".into(), "Aur, Bear".into()),
+                ("aureus".into(), "Aureus nicknames".into()),
+            ]),
             sound_enabled: false,
             music_enabled: true,
             minimize_to_tray: true,
@@ -840,6 +902,23 @@ mod tests {
         assert!(!parsed.custom_ui_bg);
         assert_eq!(parsed.chat_bg_color, defaults.chat_bg_color);
         assert!(parsed.character_portraits.is_empty());
+    }
+
+    #[test]
+    fn legacy_mention_nicknames_migrate_to_the_saved_character() {
+        let parsed = ClientConfig::parse(
+            "character=Amala\nmention_nicknames=Amala, Little Dragon\n",
+        );
+        assert_eq!(
+            parsed.mention_nicknames_by_character.get("amala"),
+            Some(&"Amala, Little Dragon".to_owned())
+        );
+
+        let roundtrip = ClientConfig::parse(&parsed.serialize());
+        assert_eq!(
+            roundtrip.mention_nicknames_by_character.get("amala"),
+            Some(&"Amala, Little Dragon".to_owned())
+        );
     }
 
     #[test]

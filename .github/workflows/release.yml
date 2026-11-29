@@ -108,8 +108,26 @@ jobs:
           name: macos-dmg
           path: dist/*.dmg
 
+  build-flatpak:
+    name: Build Flatpak bundle
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/io.github.morganlowe.FurcadiaNative.yml
+          bundle: FurcadiaNative.flatpak
+          upload-artifact: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-bundle
+          path: FurcadiaNative.flatpak
+
   release:
-    needs: [build-deb, build-arch, build-rpm, build-windows, build-macos]
+    needs: [build-deb, build-arch, build-rpm, build-windows, build-macos, build-flatpak]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -121,29 +139,25 @@ jobs:
         with:
           overwrite_files: true
           make_latest: true
-          name: "Furcadia Native Client v2.3.0 — Character, Chat, and Asset Quality-of-Life Fixes"
+          name: "Furcadia Native Client v3.0.0 — First-Run Assets and Wayland Flatpak"
           body: |
-            ## Furcadia Native Client v2.3.0 — Character, Chat, and Asset Quality-of-Life Fixes
+            ## Furcadia Native Client v3.0.0 — First-Run Assets and Wayland Flatpak
 
             A fast, standalone native Rust client for Furcadia supporting **Linux**, **Windows**, and **macOS** — no Wine or pre-existing Furcadia installation required.
 
             ### Highlights
             - Fast native GUI (`furc-gui`) built with `eframe` / `egui` and CLI (`furc-cli`)
-            - Standalone first-launch setup: automatically downloads and caches stock modern & legacy `.fox` patches, species, dynamic Digo avatars, portraits, and dreams on demand
+            - First-run setup can download the official default species/avatar patches, maps, DragonSpeak scripts, music, and client sounds
             - Modern (`V01.50`) and Legacy (`V01.40`) dream rendering, remappable custom portraits, desctags, inline smileys, and Windows Furcadia data import
             - Multi-character reorderable tabs, per-character cookie counts, Pounce friend watchlist, Saved Dreams, shared/per-device logs, and cloud folder sync (Nextcloud, Drive, Dropbox)
-            - Native Linux desktop & system tray alert blinking (`StatusNotifierItem`), Windows installer, Fedora/RHEL/openSUSE RPM packages, and Apple Silicon macOS `.dmg` builds
+            - Wayland-ready Flatpak with KDE StatusNotifier tray integration, native Linux desktop, Windows installer, Fedora/RHEL/openSUSE RPM packages, and Apple Silicon macOS `.dmg` builds
 
-            ### What's New in v2.3.0
-            - **Character and Dream Improvements**:
-              - Dream download progress and completion now stay with the character tab that requested them, so another character's map remains visible and receives only its own downloaded dream.
-              - The Character Picker shows the saved last-appearance description, and the Digo panel has a direct **Choose Costume** action.
-              - Failed stock and dynamic avatar downloads can retry after a short cooldown, and invalid cached dynamic-avatar files are not used as conditional-download baselines.
-            - **Chat and Map Quality-of-Life**:
-              - Plain-text `furc://` addresses in chat are clickable.
-              - `;` now works as an emote trigger and is normalized to Furcadia's `:` wire form; whisper logs display both forms as emotes.
-              - Holding **Tab** temporarily shows names above characters without moving focus between UI controls. The existing setting remains available for always-on labels.
-            - **Regression Coverage**: Added tests for dream-event routing, plain-text dream links, failed asset-download retries, semicolon emotes, and Tab key capture. The full suite passes 121 tests.
+            ### What's New in v3.0.0
+            - **Default Asset Setup**: First-run setup downloads the official portable package once, extracts only runtime defaults, and includes progress, cancellation, CRC validation, a 2 MB/s transfer cap, and a retry cooldown.
+            - **Wayland Flatpak**: Added a reproducible Flatpak manifest for Freedesktop 26.08, Wayland with XWayland fallback, audio, networking, URI portals, and KDE tray support. The release includes a `.flatpak` bundle; Flathub submission remains a separate step.
+            - **Character and Notification Preferences**: Mention nicknames are stored per character, and **Close to tray** is opt-in by default.
+            - **Character, Chat, and Map Quality-of-Life**: Includes per-character dream download progress, clickable `furc://` links, semicolon emotes, hold-Tab avatar labels, costume access, saved appearance descriptions, and recoverable species downloads from v2.3.0.
+            - **Regression Coverage**: The full suite passes 124 tests.
 
             <details>
             <summary><strong>Previous Releases Recap (v2.2.7, v2.2.6, v2.2.5, v2.2.4, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.x &amp; Milestone 2.0)</strong></summary>
@@ -166,35 +180,41 @@ jobs:
 
             ### Download & Install
 
-            #### Arch Linux / CachyOS / Manjaro / EndeavourOS
-            Download `furcadia-native-2.3.0-1-x86_64.pkg.tar.zst` from the assets below and install with:
+            #### Flatpak (Linux)
+            Download `FurcadiaNative.flatpak` from the assets below and install with:
             ```sh
-            sudo pacman -U ./furcadia-native-2.3.0-1-x86_64.pkg.tar.zst
+            flatpak install --user ./FurcadiaNative.flatpak
+            ```
+
+            #### Arch Linux / CachyOS / Manjaro / EndeavourOS
+            Download `furcadia-native-3.0.0-1-x86_64.pkg.tar.zst` from the assets below and install with:
+            ```sh
+            sudo pacman -U ./furcadia-native-3.0.0-1-x86_64.pkg.tar.zst
             ```
 
             #### Debian / Ubuntu / Linux Mint
-            Download `furcadia-native_2.3.0_amd64.deb` from the assets below and install with:
+            Download `furcadia-native_3.0.0_amd64.deb` from the assets below and install with:
             ```sh
-            sudo apt install ./furcadia-native_2.3.0_amd64.deb
+            sudo apt install ./furcadia-native_3.0.0_amd64.deb
             ```
             *(Or double-click the `.deb` file to open it in your graphical software installer.)*
 
             #### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (RPM)
-            Download `furcadia-native-2.3.0-1.*.x86_64.rpm` from the assets below and install with:
+            Download `furcadia-native-3.0.0-1.*.x86_64.rpm` from the assets below and install with:
             ```sh
             # Fedora / RHEL / Rocky / AlmaLinux
-            sudo dnf install ./furcadia-native-2.3.0-1*.x86_64.rpm
+            sudo dnf install ./furcadia-native-3.0.0-1*.x86_64.rpm
 
             # openSUSE
-            sudo zypper install --allow-unsigned-rpm ./furcadia-native-2.3.0-1*.x86_64.rpm
+            sudo zypper install --allow-unsigned-rpm ./furcadia-native-3.0.0-1*.x86_64.rpm
             ```
 
             #### Windows (64-bit)
-            1. Download `FurcadiaNative-Setup-2.3.0-x86_64.exe` from the assets below.
+            1. Download `FurcadiaNative-Setup-3.0.0-x86_64.exe` from the assets below.
             2. Run the installer. It installs both `furc-gui` and `furc-cli`, creates a **Furcadia Native Client** Start Menu shortcut, and registers an uninstaller in **Apps & Features**.
 
             #### macOS (Apple Silicon)
-            1. Download `FurcadiaNative-2.3.0-macos-arm64.dmg` from the assets below and open it.
+            1. Download `FurcadiaNative-3.0.0-macos-arm64.dmg` from the assets below and open it.
             2. Drag **Furcadia Native Client** to **Applications** (the CLI binary `furc-cli` is also bundled inside `Contents/MacOS/`).
             3. Because the app is ad-hoc signed without an Apple Developer notarization certificate, clear the quarantine attribute before first launch if Gatekeeper blocks it:
                ```sh
@@ -226,14 +246,14 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y build-essential dpkg-dev pkg-config libssl-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev curl bzip2 unzip
             ./packaging/debian/build-deb.sh
-            sudo apt install ./dist/furcadia-native_2.3.0_amd64.deb
+            sudo apt install ./dist/furcadia-native_3.0.0_amd64.deb
             ```
 
             #### Fedora / RHEL / openSUSE (`.rpm`)
             ```sh
             sudo dnf install -y rpm-build gcc gcc-c++ make perl-core pkgconf-pkg-config libxcb-devel libxkbcommon-devel libX11-devel mesa-libGL-devel curl bzip2 unzip
             ./packaging/rpm/build-rpm.sh
-            sudo dnf install ./dist/furcadia-native-2.3.0-1*.x86_64.rpm
+            sudo dnf install ./dist/furcadia-native-3.0.0-1*.x86_64.rpm
             ```
 
             #### Windows (Inno Setup `.exe`)
@@ -241,14 +261,14 @@ jobs:
             ```powershell
             cargo build --release --locked --bins
             & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
-            # Output: dist\FurcadiaNative-Setup-2.3.0-x86_64.exe
+            # Output: dist\FurcadiaNative-Setup-3.0.0-x86_64.exe
             ```
 
             #### macOS (`.dmg`)
             Requires Xcode Command Line Tools (`xcode-select --install`) and Rust:
             ```sh
             ./packaging/macos/build-dmg.sh
-            # Output: dist/FurcadiaNative-2.3.0-macos-$(uname -m).dmg
+            # Output: dist/FurcadiaNative-3.0.0-macos-$(uname -m).dmg
             ```
 
             #### Generic Binary Build (Any OS)
@@ -264,3 +284,4 @@ jobs:
             artifacts/rpm-package/*.rpm
             artifacts/windows-installer/*.exe
             artifacts/macos-dmg/*.dmg
+            artifacts/flatpak-bundle/*.flatpak

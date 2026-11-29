@@ -1,6 +1,6 @@
 [package]
 name = "furcadia-client"
-version = "2.3.0"
+version = "3.0.0"
 edition = "2021"
 description = "Native Linux & cross-platform Furcadia client core library, CLI, and GUI"
 license = "CC-BY-NC-SA-4.0"
@@ -23,6 +23,8 @@ eframe = "0.29"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lzma-rs = "0.3"
 bzip2-rs = "0.1"
+crc32fast = "1"
+flate2 = "1"
 openssl = "0.10"
 openssl-sys = { version = "0.9", features = ["vendored"] }
 

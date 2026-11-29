@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Furcadia Native Client
+Comment=Native client for Furcadia
+Exec=furc-gui
+Icon=io.github.morganlowe.FurcadiaNative
+Terminal=false
+Categories=Game;RolePlaying;
+StartupWMClass=furc-gui

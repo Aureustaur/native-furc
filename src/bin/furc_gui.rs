@@ -39,6 +39,28 @@ const MAX_LZW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BZIP2_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 /// Minimum delay before retrying a failed stock or dynamic species download.
 const SPECIES_DOWNLOAD_RETRY_DELAY: Duration = Duration::from_secs(15);
+const FURCADIA_PORTABLE_ZIP_URL: &str = "https://cms.furcadia.com/ars/v31c/v31c/zipfile?dlid=c277df9b4d535e8a386491703b26f2a7&format=zip&jcompat=my.zip";
+
+#[derive(Debug)]
+enum SetupAssetMessage {
+    DownloadProgress { received: u64, total: Option<u64> },
+    ExtractProgress { extracted: usize },
+    Complete { files: usize, assets_root: std::path::PathBuf },
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+enum SetupAssetStatus {
+    Idle,
+    Downloading { received: u64, total: Option<u64> },
+    Extracting { extracted: usize },
+    Complete { files: usize },
+    Failed(String),
+}
+
+fn running_in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
 
 /// Appends a [`ChatLine`] to a log vector while keeping memory bounded to [`MAX_CHAT_LINES`].
 fn push_bounded_chat_line(log: &mut Vec<ChatLine>, line: ChatLine) {
@@ -2070,6 +2092,7 @@ enum NetToUi {
     SpeciesDownloaded {
         file_id: usize,
         path: Option<std::path::PathBuf>,
+        error: Option<String>,
     },
     StockPatchDownloaded {
         slot: StockPatchSlot,
@@ -2217,6 +2240,7 @@ struct FurcadiaApp {
     pending_species_downloads: std::collections::HashSet<usize>,
     species_download_checked: std::collections::HashSet<usize>,
     species_download_retry_after: HashMap<usize, Instant>,
+    species_download_warned: std::collections::HashSet<usize>,
     pending_stock_patch_downloads: std::collections::HashSet<StockPatchSlot>,
     dynamic_avatars: HashMap<u16, (usize, bool)>,
     dynamic_avatar_server: Option<char>,
@@ -2274,6 +2298,8 @@ struct FurcadiaApp {
     flash_taskbar_on_main_chat: bool,
     blink_tray_on_alert: bool,
     mention_nicknames: String,
+    mention_nicknames_by_character: std::collections::BTreeMap<String, String>,
+    mention_nickname_character_key: String,
     sound_enabled: bool,
     music_enabled: bool,
     minimize_to_tray: bool,
@@ -2328,6 +2354,10 @@ struct FurcadiaApp {
     reconnecting: bool,
     font_popup_open: bool,
     import_report: Option<String>,
+    setup_asset_status: SetupAssetStatus,
+    setup_asset_rx: Option<Receiver<SetupAssetMessage>>,
+    setup_asset_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    setup_asset_last_started_at: Option<Instant>,
     cache_report: Option<String>,
     /// Cached download file/byte counts, computed on demand for Settings.
     cache_usage: Option<CacheUsageStats>,
@@ -2370,6 +2400,178 @@ struct FurcadiaApp {
 }
 
 impl FurcadiaApp {
+    fn start_setup_asset_download(&mut self, ctx: &egui::Context) {
+        if self.setup_asset_rx.is_some() {
+            return;
+        }
+        if let Some(last) = self.setup_asset_last_started_at {
+            let elapsed = last.elapsed();
+            if elapsed < Duration::from_secs(30) {
+                self.setup_asset_status = SetupAssetStatus::Failed(format!(
+                    "Please wait {} seconds before retrying.",
+                    30 - elapsed.as_secs()
+                ));
+                return;
+            }
+        }
+        self.setup_asset_last_started_at = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let worker_ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = download_and_install_default_assets(&tx, &worker_cancel);
+            if let Err(error) = result {
+                let _ = tx.send(SetupAssetMessage::Failed(error));
+            }
+            worker_ctx.request_repaint();
+        });
+        self.setup_asset_status = SetupAssetStatus::Downloading {
+            received: 0,
+            total: None,
+        };
+        self.setup_asset_cancel = Some(cancel);
+        self.setup_asset_rx = Some(rx);
+    }
+
+    fn reload_default_asset_caches(&mut self, ctx: &egui::Context) {
+        self.palette = self.assets.load_default_palette().unwrap_or_default();
+        self.floors_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "floors.fox",
+            Some("floors.fox"),
+            "floor",
+        );
+        self.floors2_cache = FoxSpriteCache::load_legacy_only(&self.assets, "floors2.fox", "floors2");
+        self.floore_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "floore.fox",
+            Some("floore.fox"),
+            "floore",
+        );
+        self.items_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "items.fox",
+            Some("item.fox"),
+            "item",
+        );
+        self.iteme_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "iteme.fox",
+            Some("iteme.fox"),
+            "iteme",
+        );
+        self.portals_cache = FoxSpriteCache::load(&self.assets, "portals.fox", "portal");
+        self.portalse_cache = FoxSpriteCache::load(&self.assets, "portalse.fox", "portalse");
+        self.effects_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "effects.fox",
+            Some("effects.fox"),
+            "effect",
+        );
+        self.effectse_cache = FoxSpriteCache::load_with_legacy(
+            &self.assets,
+            "effectse.fox",
+            Some("effectse.fox"),
+            "effectse",
+        );
+        self.lighting_cache = FoxSpriteCache::load(&self.assets, "lighting.fox", "lighting");
+        self.lightinge_cache = FoxSpriteCache::load(&self.assets, "lightinge.fox", "lightinge");
+        self.ambience_cache = FoxSpriteCache::load(&self.assets, "ambience.fox", "ambience");
+        self.ambiencee_cache = FoxSpriteCache::load(&self.assets, "ambiencee.fox", "ambiencee");
+        self.junction_cache = FoxSpriteCache::load_with_legacy_candidates(
+            &self.assets,
+            "junction.fox",
+            &["junction.fsh", "junction.fox"],
+            "junction",
+        );
+        self.legacy_item_splits = [
+            ("item2.fox", 305u16, 999u16, 305u16),
+            ("item3.fox", 1000, 1348, 1000),
+            ("item4.fox", 1349, 1748, 1349),
+        ]
+        .into_iter()
+        .map(|(name, min, max, offset)| {
+            (
+                min,
+                max,
+                offset,
+                FoxSpriteCache::load_legacy_only(&self.assets, name, name),
+            )
+        })
+        .collect();
+        self.wall_caches.clear();
+        self.wall_caches.insert(
+            0,
+            FoxSpriteCache::load_with_legacy(
+                &self.assets,
+                "wall.fox",
+                Some("wall.fox"),
+                "wall_0",
+            ),
+        );
+        for g in 1..=20 {
+            let name = format!("wall_{g}.fox");
+            if self.assets.default_patch_path(&name).is_some()
+                || self.assets.legacy_patch_path(&name).is_some()
+            {
+                self.wall_caches.insert(
+                    g,
+                    FoxSpriteCache::load_with_legacy(
+                        &self.assets,
+                        &name,
+                        Some(&name),
+                        &format!("wall_{g}"),
+                    ),
+                );
+            }
+        }
+        self.species_caches.clear();
+
+        self.smiley_textures.clear();
+        for (fsh_name, slot_prefix) in [("smileys.fsh", "sm0"), ("smileys2.fsh", "sm1")] {
+            if let Some(raw) = self.assets.default_patch_path(fsh_name).and_then(|p| std::fs::read(p).ok()) {
+                for (i, sprite) in decode_fsh_sprites(&raw, &self.palette).into_iter().enumerate() {
+                    if sprite.width == 0 || sprite.height == 0 {
+                        self.smiley_textures.push(None);
+                        continue;
+                    }
+                    let image = ColorImage::from_rgba_unmultiplied(
+                        [sprite.width as usize, sprite.height as usize],
+                        &sprite.rgba,
+                    );
+                    self.smiley_textures.push(Some(ctx.load_texture(
+                        format!("{slot_prefix}_{i}"),
+                        image,
+                        TextureOptions::NEAREST,
+                    )));
+                }
+            }
+        }
+        self.desctag_textures.clear();
+        if let Some(path) = self.assets.default_patch_path("desctags.fox") {
+            if let Ok(mut archive) = FoxArchive::load(&path) {
+                for idx in 0..archive.images.len() {
+                    if let Ok(sprite) = archive.decode_image(idx, &self.palette) {
+                        if sprite.width > 0 && sprite.height > 0 {
+                            let image = ColorImage::from_rgba_unmultiplied(
+                                [sprite.width as usize, sprite.height as usize],
+                                &sprite.rgba,
+                            );
+                            self.desctag_textures.push(Some(ctx.load_texture(
+                                format!("desctag_{idx}"),
+                                image,
+                                TextureOptions::NEAREST,
+                            )));
+                            continue;
+                        }
+                    }
+                    self.desctag_textures.push(None);
+                }
+            }
+        }
+    }
+
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (to_net, net_rx) = mpsc::channel::<UiToNet>();
         let (net_tx, from_net) = mpsc::channel::<NetToUi>();
@@ -2379,6 +2581,12 @@ impl FurcadiaApp {
         thread::spawn(move || network_worker(net_rx, net_tx, net_ctx));
 
         let cfg = ClientConfig::load_default();
+        let mention_nicknames_by_character = cfg.mention_nicknames_by_character.clone();
+        let mention_nickname_character_key = shortname_key(&cfg.character);
+        let mention_nicknames = mention_nicknames_by_character
+            .get(&mention_nickname_character_key)
+            .cloned()
+            .unwrap_or_else(|| cfg.mention_nicknames.clone());
         AssetLocator::purge_mislabeled_species_cache();
         let assets = AssetLocator::discover();
         let discovered_import_dirs = discover_default_windows_furcadia_dirs();
@@ -2608,6 +2816,7 @@ impl FurcadiaApp {
             pending_species_downloads: std::collections::HashSet::new(),
             species_download_checked: std::collections::HashSet::new(),
             species_download_retry_after: HashMap::new(),
+            species_download_warned: std::collections::HashSet::new(),
             pending_stock_patch_downloads: std::collections::HashSet::new(),
             dynamic_avatars: HashMap::new(),
             dynamic_avatar_server: None,
@@ -2664,7 +2873,9 @@ impl FurcadiaApp {
             flash_taskbar_on_message: cfg.flash_taskbar_on_message,
             flash_taskbar_on_main_chat: cfg.flash_taskbar_on_main_chat,
             blink_tray_on_alert: cfg.blink_tray_on_alert,
-            mention_nicknames: cfg.mention_nicknames.clone(),
+            mention_nicknames,
+            mention_nicknames_by_character,
+            mention_nickname_character_key,
             sound_enabled: cfg.sound_enabled,
             music_enabled: cfg.music_enabled,
             minimize_to_tray: cfg.minimize_to_tray,
@@ -2725,6 +2936,10 @@ impl FurcadiaApp {
             reconnecting: false,
             font_popup_open: false,
             import_report: None,
+            setup_asset_status: SetupAssetStatus::Idle,
+            setup_asset_rx: None,
+            setup_asset_cancel: None,
+            setup_asset_last_started_at: None,
             cache_report: None,
             cache_usage: None,
             last_dream_explicit_url: None,
@@ -2763,7 +2978,7 @@ impl FurcadiaApp {
             dice_roll: cfg.dice_roll.clone(),
         };
         app.apply_font_settings(&ctx);
-        if app.first_setup_done && app.check_updates_on_startup {
+        if app.first_setup_done && app.check_updates_on_startup && !running_in_flatpak() {
             app.trigger_update_check(&ctx);
         }
         app
@@ -2776,6 +2991,29 @@ impl FurcadiaApp {
 
     fn save_config(&self) {
         let _ = self.current_config().save_default();
+    }
+
+    fn sync_active_character_mention_nicknames(&mut self) {
+        let active_key = shortname_key(&self.active_character_name());
+        if active_key.is_empty() {
+            return;
+        }
+        if !self.mention_nickname_character_key.is_empty() {
+            self.mention_nicknames_by_character.insert(
+                self.mention_nickname_character_key.clone(),
+                self.mention_nicknames.clone(),
+            );
+        }
+        if active_key != self.mention_nickname_character_key {
+            self.mention_nicknames = self
+                .mention_nicknames_by_character
+                .get(&active_key)
+                .cloned()
+                .unwrap_or_default();
+            self.mention_nickname_character_key = active_key.clone();
+        }
+        self.mention_nicknames_by_character
+            .insert(active_key, self.mention_nicknames.clone());
     }
 
     fn current_config(&self) -> ClientConfig {
@@ -2810,6 +3048,13 @@ impl FurcadiaApp {
                 character_portraits.entry(key).or_insert(pid);
             }
         }
+        let mut mention_nicknames_by_character = self.mention_nicknames_by_character.clone();
+        if !self.mention_nickname_character_key.is_empty() {
+            mention_nicknames_by_character.insert(
+                self.mention_nickname_character_key.clone(),
+                self.mention_nicknames.clone(),
+            );
+        }
         let mut cfg = ClientConfig {
             email: self.email.clone(),
             character,
@@ -2831,6 +3076,7 @@ impl FurcadiaApp {
             flash_taskbar_on_main_chat: self.flash_taskbar_on_main_chat,
             blink_tray_on_alert: self.blink_tray_on_alert,
             mention_nicknames: self.mention_nicknames.clone(),
+            mention_nicknames_by_character,
             sound_enabled: self.sound_enabled,
             music_enabled: self.music_enabled,
             minimize_to_tray: self.minimize_to_tray,
@@ -3526,6 +3772,7 @@ impl FurcadiaApp {
         self.pending_species_downloads.clear();
         self.species_download_checked.clear();
         self.species_download_retry_after.clear();
+        self.species_download_warned.clear();
         self.char_portraits.clear();
         self.custom_portrait_rgba.clear();
         self.custom_portrait_textures.clear();
@@ -3963,7 +4210,7 @@ impl FurcadiaApp {
         let mut portrait_downloads: Vec<BgPortraitDownload> = Vec::new();
         let mut portrait_directives: Vec<String> = Vec::new();
         let mut stock_patch_downloads: Vec<(StockPatchSlot, Option<Box<FoxArchive>>)> = Vec::new();
-        let nicknames_snapshot = self.mention_nicknames.clone();
+        let nicknames_snapshot = self.mention_nicknames_by_character.clone();
         let notify_mention = self.notify_mention;
         let flash_on_main_chat = self.flash_taskbar_on_main_chat;
         for sess in &mut self.bg_sessions {
@@ -4042,8 +4289,12 @@ impl FurcadiaApp {
                             }
                         } else {
                             if notify_mention {
+                                let nicknames = nicknames_snapshot
+                                    .get(&shortname_key(&sess.char_name))
+                                    .map(String::as_str)
+                                    .unwrap_or_default();
                                 if let Some(matched) =
-                                    find_chat_mention(&plain, &sess.char_name, &nicknames_snapshot)
+                                    find_chat_mention(&plain, &sess.char_name, nicknames)
                                 {
                                     sess.unread_count += 1;
                                     events_for_notify.push((
@@ -6872,9 +7123,14 @@ impl FurcadiaApp {
                 NetToUi::StockPatchDownloaded { slot, archive } => {
                     self.apply_stock_patch_downloaded(slot, archive);
                 }
-                NetToUi::SpeciesDownloaded { file_id, path } => {
+                NetToUi::SpeciesDownloaded {
+                    file_id,
+                    path,
+                    error,
+                } => {
                     self.pending_species_downloads.remove(&file_id);
                     if let Some(p) = path {
+                        self.species_download_warned.remove(&file_id);
                         self.cache_usage = None;
                         let prefix = if file_id >= DYNAMIC_AVATAR_CACHE_BASE {
                             format!("dplayer_{}", file_id - DYNAMIC_AVATAR_CACHE_BASE)
@@ -6923,6 +7179,22 @@ impl FurcadiaApp {
                             ctx.request_repaint_after(SPECIES_DOWNLOAD_RETRY_DELAY);
                         }
                     } else {
+                        if self.species_download_warned.insert(file_id) {
+                            let name = if file_id >= DYNAMIC_AVATAR_CACHE_BASE {
+                                format!("dynamic avatar {}", file_id - DYNAMIC_AVATAR_CACHE_BASE)
+                            } else if file_id > 1000 {
+                                format!("local species {}", file_id - 1000)
+                            } else {
+                                format!("species {file_id}")
+                            };
+                            let detail = error.unwrap_or_else(|| {
+                                "download failed or the archive was not a valid FOX file".to_owned()
+                            });
+                            self.push_system_line(
+                                "warning",
+                                &format!("Could not load {name}: {detail}. Will retry automatically."),
+                            );
+                        }
                         self.species_download_retry_after.insert(
                             file_id,
                             Instant::now() + SPECIES_DOWNLOAD_RETRY_DELAY,
@@ -7163,8 +7435,13 @@ impl FurcadiaApp {
                     let me = self.active_character_name();
                     let mut flashed = false;
                     if self.notify_mention {
+                        let nicknames = self
+                            .mention_nicknames_by_character
+                            .get(&shortname_key(&me))
+                            .map(String::as_str)
+                            .unwrap_or_default();
                         if let Some(matched) =
-                            find_chat_mention(&plain, &me, &self.mention_nicknames)
+                            find_chat_mention(&plain, &me, nicknames)
                         {
                             let matched_owned = matched.to_owned();
                             self.play_sound("talk.wav");
@@ -8114,7 +8391,9 @@ impl eframe::App for FurcadiaApp {
         }
 
         self.handle_net_events(ctx);
+        self.sync_active_character_mention_nicknames();
         self.poll_bg_sessions();
+        self.sync_active_character_mention_nicknames();
         self.flush_taskbar_flash(ctx);
 
         if self.is_connected {
@@ -8197,6 +8476,12 @@ impl eframe::App for FurcadiaApp {
 
 impl FurcadiaApp {
     fn trigger_update_check(&mut self, ctx: &egui::Context) {
+        if running_in_flatpak() {
+            self.update_status = Some(
+                "Updates are managed by Flatpak. Use Discover or run flatpak update.".to_owned(),
+            );
+            return;
+        }
         if self.update_checking {
             return;
         }
@@ -8499,6 +8784,46 @@ impl FurcadiaApp {
     }
 
     fn render_first_setup_window(&mut self, ctx: &egui::Context) {
+        let mut finished = false;
+        let mut reload_assets = false;
+        if let Some(rx) = &self.setup_asset_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(SetupAssetMessage::DownloadProgress { received, total }) => {
+                        self.setup_asset_status = SetupAssetStatus::Downloading { received, total };
+                    }
+                    Ok(SetupAssetMessage::ExtractProgress { extracted }) => {
+                        self.setup_asset_status = SetupAssetStatus::Extracting { extracted };
+                    }
+                    Ok(SetupAssetMessage::Complete { files, assets_root }) => {
+                        self.setup_asset_status = SetupAssetStatus::Complete { files };
+                        if self.assets.root.is_none() {
+                            self.assets.root = Some(assets_root);
+                            reload_assets = true;
+                        }
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                    }
+                    Ok(SetupAssetMessage::Failed(error)) => {
+                        self.setup_asset_status = SetupAssetStatus::Failed(error);
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.setup_asset_rx = None;
+        }
+        if reload_assets {
+            self.reload_default_asset_caches(ctx);
+        }
         let accent = self.ui_accent();
         let mut open = self.first_setup_open;
         egui::Window::new("Welcome — First-Time Setup")
@@ -8519,17 +8844,25 @@ impl FurcadiaApp {
                 ui.add_space(6.0);
 
                 ui.label(RichText::new("Automatic Updates").strong().color(accent));
-                ui.checkbox(
-                    &mut self.check_updates_on_startup,
-                    "Automatically check GitHub for updates on startup",
-                );
-                ui.label(
-                    RichText::new(
-                        "You can change this anytime in Settings → Pounce, Tray & Updates.",
-                    )
-                    .size(11.0)
-                    .color(Color32::GRAY),
-                );
+                if running_in_flatpak() {
+                    ui.label(
+                        RichText::new("Updates are provided by Flatpak. Use Discover or run flatpak update.")
+                            .size(12.0)
+                            .color(Color32::LIGHT_GRAY),
+                    );
+                } else {
+                    ui.checkbox(
+                        &mut self.check_updates_on_startup,
+                        "Automatically check GitHub for updates on startup",
+                    );
+                    ui.label(
+                        RichText::new(
+                            "You can change this anytime in Settings → Pounce, Tray & Updates.",
+                        )
+                        .size(11.0)
+                        .color(Color32::GRAY),
+                    );
+                }
 
                 ui.add_space(10.0);
                 ui.label(RichText::new("Import Existing Furcadia Data").strong().color(accent));
@@ -8587,12 +8920,60 @@ impl FurcadiaApp {
                     ui.colored_label(Color32::from_rgb(130, 225, 145), report);
                 }
 
+                ui.add_space(10.0);
+                ui.label(RichText::new("Download Default Furcadia Assets").strong().color(accent));
+                ui.label(
+                    RichText::new(
+                        "Fetch the official portable package and install its default species, portraits, patches, maps, DragonSpeak scripts, music, and client sounds. This is one rate-limited download operation (about 136 MB); files are extracted locally.",
+                    )
+                    .size(12.0)
+                    .color(Color32::LIGHT_GRAY),
+                );
+                match &self.setup_asset_status {
+                    SetupAssetStatus::Idle => {
+                        if ui.button("Download Default Assets").clicked() {
+                            self.start_setup_asset_download(ctx);
+                        }
+                    }
+                    SetupAssetStatus::Downloading { received, total } => {
+                        let progress = total.map(|n| format!("{:.1} / {:.1} MB", *received as f64 / 1_048_576.0, n as f64 / 1_048_576.0)).unwrap_or_else(|| format!("{:.1} MB", *received as f64 / 1_048_576.0));
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Downloading official asset package: {progress}"));
+                            if ui.button("Cancel").clicked() {
+                                if let Some(cancel) = &self.setup_asset_cancel {
+                                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            }
+                        });
+                    }
+                    SetupAssetStatus::Extracting { extracted } => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Installing default assets: {extracted} files"));
+                        });
+                    }
+                    SetupAssetStatus::Complete { files } => {
+                        ui.colored_label(Color32::from_rgb(130, 225, 145), format!("Installed {files} default asset files."));
+                    }
+                    SetupAssetStatus::Failed(error) => {
+                        ui.colored_label(Color32::LIGHT_RED, format!("Asset download failed: {error}"));
+                        let wait = self.setup_asset_last_started_at
+                            .map(|last| 30u64.saturating_sub(last.elapsed().as_secs()))
+                            .unwrap_or(0);
+                        if ui.add_enabled(wait == 0, egui::Button::new(if wait == 0 { "Retry Download".into() } else { format!("Retry in {wait}s") })).clicked() {
+                            self.start_setup_asset_download(ctx);
+                        }
+                    }
+                }
+
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .add(
+                        .add_enabled(
+                            self.setup_asset_rx.is_none(),
                             egui::Button::new(
                                 RichText::new("Finish Setup")
                                     .strong()
@@ -8611,6 +8992,9 @@ impl FurcadiaApp {
                     }
                 });
             });
+        if !open && self.setup_asset_rx.is_some() {
+            open = true;
+        }
         if !open && self.first_setup_open {
             self.first_setup_done = true;
             self.first_setup_open = false;
@@ -9281,14 +9665,14 @@ impl FurcadiaApp {
             }
             if ui.checkbox(&mut self.notify_whisper, "Alert on incoming whispers").changed() { self.save_config(); }
             if ui.checkbox(&mut self.notify_pounce, "Alert when Pounce friend comes online").changed() { self.save_config(); }
-            if ui.checkbox(&mut self.notify_mention, "Watch Main Chat for your name & nicknames (mentions)").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_mention, "Watch Main Chat for mentions (all characters)").changed() { self.save_config(); }
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
-                ui.label("Nicknames to alert on:");
+                ui.label(format!("Nicknames for {}:", self.active_character_name()));
                 let nick_edit = ui.add_enabled(
                     self.notify_mention,
                     egui::TextEdit::singleline(&mut self.mention_nicknames)
-                        .hint_text("e.g. Aur, Bear, Amala (comma-separated)")
+                        .hint_text("comma-separated")
                         .desired_width(260.0),
                 );
                 if nick_edit.changed() {
@@ -9311,25 +9695,29 @@ impl FurcadiaApp {
             }
             ui.separator();
             ui.label(RichText::new("GitHub Updates").strong().color(accent));
-            if ui
-                .checkbox(&mut self.check_updates_on_startup, "Check GitHub for updates on startup")
-                .changed()
-            {
-                self.save_config();
-            }
-            ui.horizontal(|ui| {
+            if running_in_flatpak() {
+                ui.label("Updates are managed by Flatpak. Use Discover or run flatpak update.");
+            } else {
                 if ui
-                    .add_enabled(!self.update_checking, egui::Button::new("Check for Updates Now"))
-                    .clicked()
+                    .checkbox(&mut self.check_updates_on_startup, "Check GitHub for updates on startup")
+                    .changed()
                 {
-                    self.trigger_update_check(ctx);
+                    self.save_config();
                 }
-                if self.update_available.is_some() && ui.button("Install Update...").clicked() {
-                    self.update_popup_open = true;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.update_checking, egui::Button::new("Check for Updates Now"))
+                        .clicked()
+                    {
+                        self.trigger_update_check(ctx);
+                    }
+                    if self.update_available.is_some() && ui.button("Install Update...").clicked() {
+                        self.update_popup_open = true;
+                    }
+                });
+                if let Some(status) = &self.update_status {
+                    ui.label(RichText::new(status).size(12.0).color(Color32::LIGHT_GRAY));
                 }
-            });
-            if let Some(status) = &self.update_status {
-                ui.label(RichText::new(status).size(12.0).color(Color32::LIGHT_GRAY));
             }
             ui.separator();
             ui.label(RichText::new("Chat & Whisper Logs").strong().color(accent));
@@ -10869,14 +11257,11 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                         Color32::from_rgb(42, 30, 68)
                     })
                     .rounding(4.0);
-                    let mention_hover = if self.mention_nicknames.trim().is_empty() {
-                        "Toggle Main Chat mention alerts for your name & nicknames (configure nicknames in Settings -> General)".to_owned()
-                    } else {
-                        format!(
-                            "Toggle Main Chat mention alerts (watching your name +: {}). Edit nicknames in Settings -> General.",
-                            self.mention_nicknames.trim()
-                        )
-                    };
+                    let mention_hover = format!(
+                        "Toggle Main Chat mention alerts (watching {} and its nicknames: {}). Nicknames are per character in Settings.",
+                        self.active_character_name(),
+                        self.mention_nicknames.trim()
+                    );
                     if ui.add(mention_btn).on_hover_text(mention_hover).clicked() {
                         self.notify_mention = !self.notify_mention;
                         self.save_config();
@@ -18490,8 +18875,15 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                             } else {
                                 format!("species{file_id}.fox")
                             };
-                            let final_path = AssetLocator::stock_species_cache_dir().and_then(|dir| {
-                                std::fs::create_dir_all(&dir).ok()?;
+                            let result = (|| -> Result<std::path::PathBuf, String> {
+                                let dir = AssetLocator::stock_species_cache_dir()
+                                    .ok_or_else(|| {
+                                        "could not resolve the species cache directory".to_owned()
+                                    })?;
+                                std::fs::create_dir_all(&dir)
+                                    .map_err(|e| {
+                                        format!("could not create species cache directory: {e}")
+                                    })?;
                                 let dest_path = dir.join(&fname);
                                 let tmp_path = dir.join(format!("{fname}.{suffix}.tmp"));
                                 let _ = std::fs::remove_file(&tmp_path);
@@ -18502,25 +18894,50 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                                         cmd.arg("-z").arg(existing);
                                     }
                                 }
-                                let curl_ok = cmd
+                                let output = cmd
                                     .arg("-o")
                                     .arg(&tmp_path)
                                     .arg(AssetLocator::stock_species_url(&fname))
                                     .output()
-                                    .is_ok_and(|o| o.status.success());
-                                let valid = curl_ok
-                                    && tmp_path.is_file()
-                                    && FoxArchive::load(&tmp_path).is_ok();
-                                if !valid {
+                                    .map_err(|e| format!("could not start curl: {e}"))?;
+                                if !output.status.success() {
                                     let _ = std::fs::remove_file(&tmp_path);
-                                    return None;
+                                    let stderr = String::from_utf8_lossy(&output.stderr)
+                                        .trim()
+                                        .to_owned();
+                                    return Err(format!(
+                                        "curl exited with {}{}",
+                                        output.status,
+                                        if stderr.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(": {stderr}")
+                                        }
+                                    ));
                                 }
-                                replace_file_atomically(&tmp_path, &dest_path).ok()?;
-                                Some(dest_path)
-                            });
+                                if !tmp_path.is_file() {
+                                    return Err(
+                                        "curl completed without creating the archive".to_owned(),
+                                    );
+                                }
+                                if let Err(e) = FoxArchive::load(&tmp_path) {
+                                    let _ = std::fs::remove_file(&tmp_path);
+                                    return Err(format!(
+                                        "downloaded file is not a valid FOX archive: {e}"
+                                    ));
+                                }
+                                replace_file_atomically(&tmp_path, &dest_path)
+                                    .map_err(|e| format!("could not save downloaded archive: {e}"))?;
+                                Ok(dest_path)
+                            })();
+                            let (final_path, error) = match result {
+                                Ok(path) => (Some(path), None),
+                                Err(error) => (None, Some(error)),
+                            };
                             let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
                                 file_id,
                                 path: final_path,
+                                error,
                             });
                             dl_ctx.request_repaint();
                             return;
@@ -18529,6 +18946,9 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                             let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
                                 file_id,
                                 path: None,
+                                error: Some(
+                                    "could not resolve the species cache directory".to_owned(),
+                                ),
                             });
                             dl_ctx.request_repaint();
                             return;
@@ -18569,6 +18989,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                             let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
                                 file_id,
                                 path: None,
+                                error: None,
                             });
                             dl_ctx.request_repaint();
                             return;
@@ -18641,6 +19062,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                         let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
                             file_id,
                             path: final_path,
+                            error: None,
                         });
                         dl_ctx.request_repaint();
                     });
@@ -19115,6 +19537,258 @@ fn replace_file_atomically(src: &std::path::Path, dst: &std::path::Path) -> std:
     Ok(())
 }
 
+fn download_and_install_default_assets(
+    tx: &Sender<SetupAssetMessage>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::process::Stdio;
+
+    let assets_root = AssetLocator::user_assets_dir()
+        .ok_or_else(|| "Could not determine the Furcadia asset directory.".to_owned())?;
+    let cache_root = AssetLocator::cache_root_dir()
+        .ok_or_else(|| "Could not determine the download cache directory.".to_owned())?;
+    std::fs::create_dir_all(&cache_root).map_err(|e| format!("Could not create asset cache: {e}"))?;
+    let archive = cache_root.join("furcadia-portable-assets.zip");
+    let partial = cache_root.join("furcadia-portable-assets.zip.part");
+    let headers = cache_root.join("furcadia-portable-assets.headers");
+    let _ = std::fs::remove_file(&partial);
+    let _ = std::fs::remove_file(&headers);
+
+    let mut child = furcadia_client::sys::command("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "1800",
+            "--max-filesize",
+            "268435456",
+            "--limit-rate",
+            "2M",
+            "-D",
+        ])
+        .arg(&headers)
+        .arg("-o")
+        .arg(&partial)
+        .arg("--")
+        .arg(FURCADIA_PORTABLE_ZIP_URL)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start curl: {e}"))?;
+
+    let mut last_size = u64::MAX;
+    let status = loop {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&partial);
+            let _ = std::fs::remove_file(&headers);
+            return Err("Download cancelled.".into());
+        }
+        let received = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        let total = std::fs::read_to_string(&headers)
+            .ok()
+            .and_then(|s| parse_http_content_length(&s));
+        if received != last_size {
+            let _ = tx.send(SetupAssetMessage::DownloadProgress { received, total });
+            last_size = received;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(150)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Could not monitor the asset download: {e}"));
+            }
+        }
+    };
+    let _ = std::fs::remove_file(&headers);
+    if !status.success() {
+        let mut error = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut error);
+        }
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("Download failed: {}", error.trim()));
+    }
+    let _ = std::fs::remove_file(&archive);
+    std::fs::rename(&partial, &archive)
+        .map_err(|e| format!("Could not finalize the downloaded package: {e}"))?;
+    let archive_len = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
+    if archive_len < 22 || archive_len > 256 * 1024 * 1024 {
+        let _ = std::fs::remove_file(&archive);
+        return Err("Downloaded package has an invalid size.".into());
+    }
+
+    let mut file = std::fs::File::open(&archive)
+        .map_err(|e| format!("Could not open downloaded package: {e}"))?;
+    let tail_len = archive_len.min(65_557) as usize;
+    file.seek(SeekFrom::End(-(tail_len as i64)))
+        .map_err(|e| format!("Could not inspect package: {e}"))?;
+    let mut tail = vec![0; tail_len];
+    file.read_exact(&mut tail)
+        .map_err(|e| format!("Could not read package footer: {e}"))?;
+    let eocd_pos = tail
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .ok_or_else(|| "The downloaded file is not a supported ZIP package.".to_owned())?;
+    let eocd = &tail[eocd_pos..];
+    if eocd.len() < 22 {
+        return Err("The downloaded ZIP footer is incomplete.".into());
+    }
+    let comment_len = u16::from_le_bytes([eocd[20], eocd[21]]) as usize;
+    if eocd.len() != 22 + comment_len {
+        return Err("The downloaded ZIP footer is malformed.".into());
+    }
+    let entries = u16::from_le_bytes([eocd[10], eocd[11]]) as usize;
+    let central_size = u32::from_le_bytes(eocd[12..16].try_into().unwrap()) as usize;
+    let central_offset = u32::from_le_bytes(eocd[16..20].try_into().unwrap()) as u64;
+    if entries == u16::MAX as usize || central_size > 32 * 1024 * 1024 {
+        return Err("The downloaded ZIP uses an unsupported directory format.".into());
+    }
+    file.seek(SeekFrom::Start(central_offset))
+        .map_err(|e| format!("Could not seek to package directory: {e}"))?;
+    let mut central = vec![0; central_size];
+    file.read_exact(&mut central)
+        .map_err(|e| format!("Could not read package directory: {e}"))?;
+
+    std::fs::create_dir_all(&assets_root)
+        .map_err(|e| format!("Could not create asset directory: {e}"))?;
+    let mut cursor = 0usize;
+    let mut extracted = 0usize;
+    let mut runtime_entries = 0usize;
+    let mut total_uncompressed = 0u64;
+    for _ in 0..entries {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Asset installation cancelled.".into());
+        }
+        if cursor + 46 > central.len() || &central[cursor..cursor + 4] != b"PK\x01\x02" {
+            return Err("The ZIP package directory is malformed.".into());
+        }
+        let flags = u16::from_le_bytes([central[cursor + 8], central[cursor + 9]]);
+        let method = u16::from_le_bytes([central[cursor + 10], central[cursor + 11]]);
+        let crc = u32::from_le_bytes(central[cursor + 16..cursor + 20].try_into().unwrap());
+        let compressed = u32::from_le_bytes(central[cursor + 20..cursor + 24].try_into().unwrap()) as usize;
+        let uncompressed = u32::from_le_bytes(central[cursor + 24..cursor + 28].try_into().unwrap()) as usize;
+        let name_len = u16::from_le_bytes([central[cursor + 28], central[cursor + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([central[cursor + 30], central[cursor + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([central[cursor + 32], central[cursor + 33]]) as usize;
+        let local_offset = u32::from_le_bytes(central[cursor + 42..cursor + 46].try_into().unwrap()) as u64;
+        let name_start = cursor + 46;
+        let name_end = name_start + name_len;
+        if name_end + extra_len + comment_len > central.len() {
+            return Err("The ZIP package contains a truncated entry.".into());
+        }
+        let Ok(name) = std::str::from_utf8(&central[name_start..name_end]) else {
+            cursor = name_end + extra_len + comment_len;
+            continue;
+        };
+        cursor = name_end + extra_len + comment_len;
+        if name.ends_with('/') || name.ends_with('\\') {
+            continue;
+        }
+        let Some(relative) = runtime_asset_relative_path(name) else { continue };
+        runtime_entries += 1;
+        if flags & 0x0001 != 0 || compressed == u32::MAX as usize || uncompressed == u32::MAX as usize {
+            return Err(format!("Unsupported ZIP entry format for {name}"));
+        }
+        if uncompressed > 64 * 1024 * 1024 {
+            return Err(format!("Asset {name} exceeds the per-file extraction limit."));
+        }
+        total_uncompressed = total_uncompressed.saturating_add(uncompressed as u64);
+        if total_uncompressed > 512 * 1024 * 1024 {
+            return Err("Package assets exceed the extraction size limit.".into());
+        }
+        let target = assets_root.join(relative);
+        if target.exists() {
+            continue;
+        }
+        file.seek(SeekFrom::Start(local_offset))
+            .map_err(|e| format!("Could not seek to {name}: {e}"))?;
+        let mut local = [0u8; 30];
+        file.read_exact(&mut local)
+            .map_err(|e| format!("Could not read ZIP entry {name}: {e}"))?;
+        if &local[0..4] != b"PK\x03\x04" {
+            return Err(format!("ZIP entry {name} has an invalid header."));
+        }
+        let local_name_len = u16::from_le_bytes([local[26], local[27]]) as u64;
+        let local_extra_len = u16::from_le_bytes([local[28], local[29]]) as u64;
+        file.seek(SeekFrom::Current((local_name_len + local_extra_len) as i64))
+            .map_err(|e| format!("Could not seek past ZIP entry header {name}: {e}"))?;
+        let mut compressed_data = vec![0; compressed];
+        file.read_exact(&mut compressed_data)
+            .map_err(|e| format!("Could not read ZIP entry data {name}: {e}"))?;
+        let mut data = Vec::with_capacity(uncompressed);
+        match method {
+            0 => data = compressed_data,
+            8 => {
+                let decoder = flate2::read::DeflateDecoder::new(&compressed_data[..]);
+                decoder
+                    .take((uncompressed as u64).saturating_add(1))
+                    .read_to_end(&mut data)
+                    .map_err(|e| format!("Could not decompress {name}: {e}"))?;
+            }
+            _ => return Err(format!("Unsupported compression method for {name}")),
+        }
+        if data.len() != uncompressed || crc32fast::hash(&data) != crc {
+            return Err(format!("Integrity check failed for {name}"));
+        }
+        let parent = target.parent().ok_or_else(|| "Invalid asset path.".to_owned())?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create asset folder: {e}"))?;
+        let temp = target.with_extension(format!("{}.part", target.extension().and_then(|s| s.to_str()).unwrap_or("asset")));
+        let _ = std::fs::remove_file(&temp);
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)
+            .map_err(|e| format!("Could not create asset file {}: {e}", target.display()))?;
+        out.write_all(&data).map_err(|e| format!("Could not write asset {}: {e}", target.display()))?;
+        out.sync_all().map_err(|e| format!("Could not flush asset {}: {e}", target.display()))?;
+        std::fs::rename(&temp, &target).map_err(|e| format!("Could not install asset {}: {e}", target.display()))?;
+        extracted += 1;
+        if extracted % 8 == 0 {
+            let _ = tx.send(SetupAssetMessage::ExtractProgress { extracted });
+        }
+    }
+    if runtime_entries == 0 {
+        return Err("The official package contained no recognized Furcadia runtime assets.".into());
+    }
+    let _ = tx.send(SetupAssetMessage::Complete { files: extracted, assets_root });
+    let _ = std::fs::remove_file(&archive);
+    Ok(())
+}
+
+fn runtime_asset_relative_path(archive_path: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let normalized = archive_path.replace('\\', "/");
+    let components: Vec<_> = normalized.split('/').filter(|part| !part.is_empty()).collect();
+    let mut selected = None;
+    for i in 0..components.len() {
+        let lower = components[i].to_ascii_lowercase();
+        let rel = if lower == "patches" && i + 1 < components.len() {
+            let kind = components[i + 1].to_ascii_lowercase();
+            if kind == "default" || kind == "legacy" {
+                Some(i..components.len())
+            } else { None }
+        } else if ["maps", "online"].contains(&lower.as_str()) {
+            Some(i..components.len())
+        } else { None };
+        if let Some(range) = rel { selected = Some(range); break; }
+    }
+    let range = selected?;
+    let mut result = std::path::PathBuf::new();
+    for item in &components[range] {
+        if *item == "." || *item == ".." || item.contains(':') { return None; }
+        if matches!(std::path::Path::new(item).components().next(), Some(Component::ParentDir | Component::RootDir | Component::Prefix(_))) { return None; }
+        result.push(item);
+    }
+    (!result.as_os_str().is_empty()).then_some(result)
+}
+
 fn parse_http_content_length(headers: &str) -> Option<u64> {
     let mut last = None;
     for line in headers.lines() {
@@ -19368,6 +20042,30 @@ fn format_close_all_button_label(names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_asset_installer_selects_only_runtime_asset_folders() {
+        assert_eq!(
+            runtime_asset_relative_path("program Files/Furcadia/patches/default/species5.fox"),
+            Some(std::path::PathBuf::from("patches/default/species5.fox")),
+        );
+        assert_eq!(
+            runtime_asset_relative_path("program Files/Furcadia/maps/FurN.map"),
+            Some(std::path::PathBuf::from("maps/FurN.map")),
+        );
+        assert_eq!(
+            runtime_asset_relative_path("program Files/Furcadia/patches/default/m9.mp3"),
+            Some(std::path::PathBuf::from("patches/default/m9.mp3")),
+        );
+        assert_eq!(
+            runtime_asset_relative_path("program Files/Furcadia/FOXEditor.exe"),
+            None,
+        );
+        assert_eq!(
+            runtime_asset_relative_path("program Files/Furcadia/maps/../../outside"),
+            None,
+        );
+    }
 
     #[test]
     fn dream_download_events_only_match_the_session_pending_dream() {

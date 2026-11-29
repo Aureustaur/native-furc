@@ -1,0 +1,49 @@
+app-id: io.github.morganlowe.FurcadiaNative
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: furc-gui
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --device=dri
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.portal.*
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.StatusNotifierItem-*
+modules:
+  - name: furcadia-native
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/furcadia-native/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo build --offline --locked --release --bins
+      - install -Dm0755 target/release/furc-gui /app/bin/furc-gui
+      - install -Dm0755 target/release/furc-cli /app/bin/furc-cli
+      - install -Dm0644 LICENSE /app/share/licenses/io.github.morganlowe.FurcadiaNative/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json
+  - name: desktop-integration
+    buildsystem: simple
+    build-commands:
+      - install -Dm0644 io.github.morganlowe.FurcadiaNative.desktop /app/share/applications/io.github.morganlowe.FurcadiaNative.desktop
+      - install -Dm0644 io.github.morganlowe.FurcadiaNative.metainfo.xml /app/share/metainfo/io.github.morganlowe.FurcadiaNative.metainfo.xml
+      - install -Dm0644 furcadia-native.png /app/share/icons/hicolor/256x256/apps/io.github.morganlowe.FurcadiaNative.png
+    sources:
+      - type: file
+        path: io.github.morganlowe.FurcadiaNative.desktop
+      - type: file
+        path: io.github.morganlowe.FurcadiaNative.metainfo.xml
+      - type: file
+        path: ../linux/furcadia-native.png
+        dest-filename: furcadia-native.png

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.morganlowe.FurcadiaNative</id>
+  <name>Furcadia Native Client</name>
+  <summary>A native client for the Furcadia virtual world</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>CC-BY-NC-SA-4.0</project_license>
+  <developer id="io.github.morganlowe">
+    <name>Morgan Lowe</name>
+  </developer>
+  <description>
+    <p>
+      A native cross-platform client for Furcadia with character tabs, animated
+      maps, chat and whispers, custom portraits, dreams, and Pounce watchlists.
+    </p>
+  </description>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">moderate</content_attribute>
+  </content_rating>
+  <launchable type="desktop-id">io.github.morganlowe.FurcadiaNative.desktop</launchable>
+  <provides>
+    <binary>furc-gui</binary>
+    <binary>furc-cli</binary>
+  </provides>
+  <url type="homepage">https://github.com/morganlowe/native-furcadia</url>
+  <url type="bugtracker">https://github.com/morganlowe/native-furcadia/issues</url>
+  <url type="vcs-browser">https://github.com/morganlowe/native-furcadia</url>
+  <releases>
+    <release version="3.0.0" date="2026-11-29" />
+    <release version="2.3.0" date="2026-11-29" />
+  </releases>
+</component>
