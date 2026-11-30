@@ -153,11 +153,11 @@ jobs:
             - Wayland-ready Flatpak with KDE StatusNotifier tray integration, native Linux desktop, Windows installer, Fedora/RHEL/openSUSE RPM packages, and Apple Silicon macOS `.dmg` builds
 
             ### What's New in v3.0.0
-            - **Default Asset Setup**: First-run setup downloads the official portable package once, extracts only runtime defaults, and includes progress, cancellation, CRC validation, a 2 MB/s transfer cap, and a retry cooldown.
+            - **Default Asset Setup**: First-run setup and **Settings → Cached Downloads** can download the official portable package, extract only runtime defaults, trigger a full cache reset/reload when run from Settings, and continue finishing in the background even if the setup window is closed—complete with progress, cancellation, CRC validation, a 2 MB/s transfer cap, and a retry cooldown.
             - **Wayland Flatpak**: Added a reproducible Flatpak manifest for Freedesktop 26.08, Wayland with XWayland fallback, audio, networking, URI portals, and KDE tray support. The release includes a `.flatpak` bundle; Flathub submission remains a separate step.
-            - **Character and Notification Preferences**: Mention nicknames are stored per character, and **Close to tray** is opt-in by default.
+            - **Character and Notification Preferences**: Mention nicknames are stored per character, **Close to tray** is opt-in by default, and **↻ Refresh** on the Character Select screen refreshes character portraits and cache usage alongside the account character list.
             - **Character, Chat, and Map Quality-of-Life**: Includes per-character dream download progress, clickable `furc://` links, semicolon emotes, hold-Tab avatar labels, costume access, saved appearance descriptions, and recoverable species downloads from v2.3.0.
-            - **Regression Coverage**: The full suite passes 124 tests.
+            - **Regression Coverage**: The full suite passes 125 tests.
 
             This milestone is aimed at resolving most of the major issues reported so far. macOS testers are still needed to exercise the Mac build and report remaining issues.
 

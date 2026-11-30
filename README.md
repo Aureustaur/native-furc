@@ -240,7 +240,7 @@ Local configuration is stored at `~/.config/furcadia-native/config.ini` on Linux
 
 ## Project status
 
-Release 3.0.0 is a milestone release aimed at resolving most of the major reported issues. It adds a first-run downloader for Furcadia's default species and avatar patches, maps, DragonSpeak scripts, music, and client sounds. The download is bandwidth-capped, retry-limited, and extracts only runtime assets. This release also adds Wayland-ready Flatpak packaging, per-character mention nicknames, safer first-run defaults, and continues the 2.3.0 character, chat, and asset improvements. The full suite passes 124 tests. macOS testers are still needed to exercise the Mac build and report remaining issues.
+Release 3.0.0 is a milestone release aimed at resolving most of the major reported issues. It adds a downloader (in first-run setup and Settings → Cached Downloads) for Furcadia's default species and avatar patches, maps, DragonSpeak scripts, music, and client sounds with full cache reset/reload and background completion if the setup window is closed. The download is bandwidth-capped, retry-limited, and extracts only runtime assets. This release also adds Wayland-ready Flatpak packaging, per-character mention nicknames, safer first-run defaults, ↻ Refresh portrait and cache updates on the character select screen, and continues the 2.3.0 character, chat, and asset improvements. The full suite passes 125 tests. macOS testers are still needed to exercise the Mac build and report remaining issues.
 
 Thank you to the testers who helped with this release. Your help is greatly appreciated!
 
@@ -253,6 +253,36 @@ The desktop interface uses [egui/eframe](https://github.com/emilk/egui). The pro
 Furcadia and its protocol and assets are associated with Dragon's Eye Productions, Inc. This is an independent community client and is not affiliated with or endorsed by Dragon's Eye Productions. It does not redistribute proprietary game assets.
 
 This software is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License](LICENSE). Commercial use is not permitted under this license.
+
+<details>
+<summary><strong>View Full Acknowledgements, AI Collaborators &amp; Open-Source Stack (Click to expand)</strong></summary>
+<br />
+
+### Primary Author &amp; Systems Architecture
+- **Morgan Lowe** — Creator, systems architecture, Furcadia protocol &amp; asset reverse-engineering, multi-platform packaging, and engineering direction.
+- **Aureus K'Tharr** — Testing, packaging, and UI engineering.
+
+### AI Model Collaborators
+- **Google Gemini Models** — Google Antigravity agentic orchestration, Gemini Pro and Gemini Flash for architectural reasoning, UI/protocol implementation, and verification workflows.
+- **OpenAI ChatGPT &amp; Codex CLI** — Systems engineering, protocol debugging, refactoring, and core implementation.
+- **Anthropic Claude Models** — Deep analytical reasoning, architectural synthesis, and test scaffolding.
+- **Proton Lumo** — Privacy-first collaborative peer and debugging partner.
+
+### Core Technologies, Languages &amp; Runtimes
+- **Rust Ecosystem:** [Rust](https://www.rust-lang.org/), [`eframe` / `egui`](https://github.com/emilk/egui), `image`, `lzma-rs`, `bzip2-rs`, and `openssl`.
+- **Platform Packaging &amp; Tooling:** Arch Linux / CachyOS (`pacman`, `makepkg`), Debian / Ubuntu (`dpkg-deb`), Fedora / RHEL / openSUSE (`rpmbuild`), Flatpak (`flatpak-builder`), Windows (`Inno Setup`), macOS (`.dmg`), and GitHub Actions.
+
+### Reference Dev Machine ("Frank")
+| Component | Specification |
+| :--- | :--- |
+| **System** | ASUS ProArt PX13 (13-inch laptop) |
+| **CPU** | AMD Ryzen AI 9 HX 370 (12 cores / 24 threads, Radeon 890M iGPU) |
+| **GPU** | NVIDIA GeForce RTX 4050 Laptop GPU (6 GB VRAM) |
+| **Memory** | 32 GB System RAM |
+| **Storage** | 2 TB NVMe SSD |
+| **Operating System** | CachyOS Linux (Arch-based, KDE Plasma) |
+
+</details>
 
 <p align="center">
   <img src="bear-built-logo.png" alt="Bear Built" width="180" />
