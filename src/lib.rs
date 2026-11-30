@@ -30,7 +30,9 @@ pub use fox::{
     decode_fsh_sprites, FoxActiveSlot, FoxAnimStep, FoxArchive, FoxAvatarShape, FoxError,
     FoxFrame, FoxImageEntry, FoxLayer, FoxResolvedSlots, FoxShapeRef, FoxSprite,
 };
-pub use furc_colors::{parse_color_code, AvatarAppearance, RemapLuts};
+pub use furc_colors::{
+    parse_color_bytes, parse_color_code, repair_color_code_mojibake, AvatarAppearance, RemapLuts,
+};
 pub use map::{FurcadiaMap, MapError};
 pub use news::{fetch_news, parse_news_feed, NewsEntry};
 pub use pounce::{OnlineStatus, PounceEntry, PounceEvent, PounceMonitor};

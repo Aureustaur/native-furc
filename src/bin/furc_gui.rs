@@ -990,6 +990,25 @@ fn format_bytes(bytes: u64) -> String {
 
 /// Maps a wire species ID to `(cache_file_id, object_id)` matching the official web client
 /// (`Eu()` for stock/local species and `Vu()`/`]M%` for dynamic avatars `DPlayer<id-135>.fox`).
+/// Candidate Apollo asset directories for a dynamic avatar, in request order.
+///
+/// `]M%` carries an asset-server code, but Apollo only publishes the live tree (no
+/// directory) plus `1` (test) and `S` (Second Dreaming) and returns 404 for every other
+/// code, so the reported code is tried first and the live tree always follows it.
+fn dynamic_avatar_asset_dirs(server_code: Option<char>) -> Vec<String> {
+    let code = server_code
+        .filter(|c| *c != ' ' && c.is_ascii_alphanumeric())
+        .map(|c| c.to_string())
+        .unwrap_or_default();
+    let mut dirs: Vec<String> = Vec::new();
+    for dir in [code, String::new(), "1".to_owned(), "S".to_owned()] {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
 fn resolve_species_spec_with_dynamic(
     sp_id: usize,
     dynamic_avatars: &HashMap<u16, (usize, bool)>,
@@ -2021,7 +2040,7 @@ enum UiToNet {
         character: String,
         password: String,
         updated_desc: Option<String>,
-        colors: Option<String>,
+        colors_raw: Option<Vec<u8>>,
     },
     Send(ClientCommand),
     DownloadDream {
@@ -4620,7 +4639,7 @@ impl FurcadiaApp {
             character: ch.name,
             password: self.password.clone(),
             updated_desc: login_desc,
-            colors: (!ch.colors.is_empty()).then_some(ch.colors),
+            colors_raw: (!ch.colors_raw.is_empty()).then(|| ch.colors_raw.clone()),
         });
     }
 
@@ -4654,9 +4673,9 @@ impl FurcadiaApp {
                 (!d.is_empty()).then(|| d.to_owned())
             })
             .map(|d| d.replace(['\r', '\n'], " "));
-        let colors = self
+        let colors_raw = self
             .selected_character()
-            .and_then(|ch| (!ch.colors.is_empty()).then(|| ch.colors.clone()));
+            .and_then(|ch| (!ch.colors_raw.is_empty()).then(|| ch.colors_raw.clone()));
         self.connect_seq = self.connect_seq.wrapping_add(1);
         self.connecting_error = None;
         self.connecting_stage = "Reconnecting...".to_owned();
@@ -4667,7 +4686,7 @@ impl FurcadiaApp {
             character,
             password: self.password.clone(),
             updated_desc: login_desc,
-            colors,
+            colors_raw,
         });
     }
     
@@ -5046,13 +5065,23 @@ impl FurcadiaApp {
         &self,
         name: &str,
         colors: &str,
+        colors_raw: &[u8],
         species_attr: &str,
         last_species: Option<u16>,
     ) -> AvatarAppearance {
-        let mut app = furcadia_client::parse_color_code(colors);
+        // Decode the exact account bytes when they are available: the display string went
+        // through lossy UTF-8 decoding, which replaces a high palette/species byte (Humans
+        // are species 96 = `0x83`) with U+FFFD and shifts the gender/species fields.
+        let mut app = if colors_raw.is_empty() {
+            furcadia_client::parse_color_code(colors)
+        } else {
+            furcadia_client::parse_color_bytes(colors_raw)
+        };
         let learned = self.character_species.get(&shortname_key(name)).copied();
-        // Digo/costume species live in the documented avatar range; ignore stray values.
-        let digo = last_species.filter(|&sp| (1..=200).contains(&sp));
+        // `lastspeci` carries the last special (Digo/costume) avatar, which is usually a
+        // dynamic avatar ID or a morph of one; accept every documented range, not just the
+        // stock species, so a Digo character does not fall back to a bare color code.
+        let digo = last_species.filter(|&sp| is_avatar_species(sp));
         let attr = species_attr
             .trim()
             .parse::<u16>()
@@ -5095,10 +5124,11 @@ impl FurcadiaApp {
                 (
                     self_name.clone().unwrap_or_else(|| avatar.name.clone()),
                     avatar.colors.clone(),
+                    avatar.raw_colors.clone(),
                     avatar.appearance.species_id,
                 )
             });
-        let Some((name, colors, species)) = live else {
+        let Some((name, colors, colors_raw, species)) = live else {
             return;
         };
         let live_key = shortname_key(&name);
@@ -5124,8 +5154,9 @@ impl FurcadiaApp {
             .iter_mut()
             .find(|character| shortname_key(&character.name) == live_key)
         {
-            if character.colors != colors {
+            if character.colors != colors || character.colors_raw != colors_raw {
                 character.colors = colors;
+                character.colors_raw = colors_raw;
                 self.char_portraits.clear();
             }
         }
@@ -5274,16 +5305,24 @@ impl FurcadiaApp {
             let key = format!("self:{}:{}:{:?}", app.species_id, app.gender, app.color_key);
             return self.portrait_for_appearance(ctx, &app, key);
         }
-        let (id, colors, name, species_attr, last_species) = self.selected_character().map(|c| {
-            (
-                c.id.clone(),
-                c.colors.clone(),
-                c.name.clone(),
-                c.species.clone(),
-                c.last_species,
-            )
-        })?;
-        let app = self.account_character_appearance(&name, &colors, &species_attr, last_species);
+        let (id, colors, colors_raw, name, species_attr, last_species) =
+            self.selected_character().map(|c| {
+                (
+                    c.id.clone(),
+                    c.colors.clone(),
+                    c.colors_raw.clone(),
+                    c.name.clone(),
+                    c.species.clone(),
+                    c.last_species,
+                )
+            })?;
+        let app = self.account_character_appearance(
+            &name,
+            &colors,
+            &colors_raw,
+            &species_attr,
+            last_species,
+        );
         if let Some(pid) = self.self_custom_portrait_id() {
             if let Some(tex) = self.custom_portrait_texture(ctx, pid, &app) {
                 return Some(tex);
@@ -7332,7 +7371,9 @@ impl FurcadiaApp {
                             );
                             ctx.request_repaint_after(SPECIES_DOWNLOAD_RETRY_DELAY);
                         }
-                    } else {
+                    } else if let Some(detail) = error {
+                        // No path + no error means the cached archive was already up to date
+                        // (HTTP 304), which is a success and must not warn or retry.
                         if self.species_download_warned.insert(file_id) {
                             let name = if file_id >= DYNAMIC_AVATAR_CACHE_BASE {
                                 format!("dynamic avatar {}", file_id - DYNAMIC_AVATAR_CACHE_BASE)
@@ -7341,9 +7382,6 @@ impl FurcadiaApp {
                             } else {
                                 format!("species {file_id}")
                             };
-                            let detail = error.unwrap_or_else(|| {
-                                "download failed or the archive was not a valid FOX file".to_owned()
-                            });
                             self.push_system_line(
                                 "warning",
                                 &format!("Could not load {name}: {detail}. Will retry automatically."),
@@ -10520,6 +10558,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 String,
                                 String,
                                 String,
+                                Vec<u8>,
                                 Option<u32>,
                                 String,
                                 Option<u16>,
@@ -10536,6 +10575,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                 c.id.clone(),
                                                 c.name.replace('|', " "),
                                                 c.colors.clone(),
+                                                c.colors_raw.clone(),
                                                 c.last_port,
                                                 c.species.clone(),
                                                 c.last_species,
@@ -10573,6 +10613,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                     id,
                                                     name,
                                                     colors,
+                                                    colors_raw,
                                                     last_port,
                                                     species_attr,
                                                     last_species,
@@ -10582,6 +10623,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                     let appearance = self.account_character_appearance(
                                                         name,
                                                         colors,
+                                                        colors_raw,
                                                         species_attr,
                                                         *last_species,
                                                     );
@@ -10774,6 +10816,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                         let appearance = self.account_character_appearance(
                                             &ch.name,
                                             &ch.colors,
+                                            &ch.colors_raw,
                                             &ch.species,
                                             ch.last_species,
                                         );
@@ -10787,7 +10830,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                 .size(11.0)
                                                 .color(Color32::LIGHT_GRAY),
                                         );
-                                        let desc = unescape_html(&ch.desc);
+                                        let desc = desc_preview_text(&ch.desc);
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(if desc.trim().is_empty() {
@@ -17264,7 +17307,7 @@ fn split_inline_chat_codes(s: &str) -> Vec<InlineChatPart<'_>> {
     parts
 }
 
-/// Name of a Furcadia avatar species ID (see the documented base and special species).
+/// Name of a documented stock/special Furcadia avatar species ID (`1..=280`).
 fn species_display_name(species_id: u16) -> &'static str {
     match species_id {
         1 => "Rodent",
@@ -17310,6 +17353,96 @@ fn species_display_name(species_id: u16) -> &'static str {
     }
 }
 
+/// Splits a wire species ID into `(base_species, morph_variant)`.
+///
+/// Furcadia packs a Digo morph into the species as `variant * 2000 + base`, matching the
+/// official client lookup used by [`resolve_species_spec_with_dynamic`].
+fn split_morph_species(species_id: u16) -> (u16, u16) {
+    if species_id > 2000 {
+        (species_id % 2000, species_id / 2000)
+    } else {
+        (species_id, 0)
+    }
+}
+
+/// Whether a wire species ID names a documented avatar: stock/special species, dynamic
+/// Digo avatars (`136..=1000`), local species (`1001..=1080`), or a morph of one.
+fn is_avatar_species(species_id: u16) -> bool {
+    let (base, _) = split_morph_species(species_id);
+    (1..=1080).contains(&base)
+}
+
+/// Human-readable label for a wire species ID, e.g. `Musteline (#5)` or `Digo avatar #448`.
+fn avatar_species_label(species_id: u16) -> String {
+    let (base, variant) = split_morph_species(species_id);
+    let variant_suffix = if variant > 0 {
+        format!(", variant {variant}")
+    } else {
+        String::new()
+    };
+    let name = species_display_name(base);
+    if name != "Unknown" {
+        return format!("{name} (#{base}{variant_suffix})");
+    }
+    let label = if (136..=1000).contains(&base) {
+        // Dynamic avatars are downloaded as `DPlayer<id>.fox` (`species - 135`).
+        format!("Digo avatar #{}", base - 135)
+    } else if (1001..=1080).contains(&base) {
+        format!("Local species #{}", base - 1000)
+    } else {
+        return format!("Unknown species (#{species_id})");
+    };
+    if variant > 0 {
+        format!("{label} (variant {variant})")
+    } else {
+        label
+    }
+}
+
+/// Renders a saved description as plain text: decodes entities and drops the Furcadia
+/// markup (`<i>`, `<font>`, `<img>`, `<name>`, …) that a label cannot render. Line breaks
+/// from `<br>`/`<hr>`/`<p>` are kept so paragraphs still read as paragraphs.
+fn desc_preview_text(raw: &str) -> String {
+    let text = unescape_html(raw);
+    let mut out = String::with_capacity(text.len());
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for ch in text.chars() {
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("");
+                if matches!(name.to_ascii_lowercase().as_str(), "br" | "p" | "hr") {
+                    out.push('\n');
+                }
+                tag.clear();
+            } else {
+                tag.push(ch);
+            }
+        } else if ch == '<' {
+            in_tag = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    let mut cleaned = String::with_capacity(out.len());
+    let mut blank_lines = 0;
+    for line in out.lines() {
+        let line = line.trim_end();
+        if line.trim().is_empty() {
+            blank_lines += 1;
+            if blank_lines > 1 {
+                continue;
+            }
+        } else {
+            blank_lines = 0;
+        }
+        cleaned.push_str(line);
+        cleaned.push('\n');
+    }
+    cleaned.trim().to_owned()
+}
+
 fn gender_display_name(gender: u8) -> &'static str {
     match gender {
         0 => "Female",
@@ -17320,13 +17453,11 @@ fn gender_display_name(gender: u8) -> &'static str {
 
 /// One-line species/gender summary for an account character's known appearance.
 fn account_appearance_summary(appearance: &AvatarAppearance) -> String {
-    let name = species_display_name(appearance.species_id);
-    let species = if name == "Unknown" {
-        format!("Species #{}", appearance.species_id)
-    } else {
-        format!("{name} (#{})", appearance.species_id)
-    };
-    format!("{species} · {}", gender_display_name(appearance.gender))
+    format!(
+        "{} · {}",
+        avatar_species_label(appearance.species_id),
+        gender_display_name(appearance.gender)
+    )
 }
 
 fn name_badge_chat_color(is_self: bool) -> Color32 {
@@ -18675,7 +18806,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
     let mut active_seq: u64 = 0;
     let mut awaiting_login_ack = false;
     let mut pending_desc: Option<String> = None;
-    let mut pending_colors: Option<String> = None;
+    let mut pending_colors: Option<Vec<u8>> = None;
     let mut login_deadline: Option<Instant> = None;
     let mut last_server_notice: Option<String> = None;
     let mut account_retry: Option<(u64, String, String, String)> = None;
@@ -18723,7 +18854,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                     character,
                     password,
                     updated_desc,
-                    colors,
+                    colors_raw,
                 } => {
                     if let Some(mut old) = client.take() {
                         let _ = old.disconnect();
@@ -18731,7 +18862,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                     active_seq = seq;
                     awaiting_login_ack = false;
                     pending_desc = updated_desc;
-                    pending_colors = colors;
+                    pending_colors = colors_raw;
                     login_deadline = None;
                     last_server_activity = Instant::now();
                     heartbeat_sent = None;
@@ -19240,112 +19371,152 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                         let avatar_id = file_id - DYNAMIC_AVATAR_CACHE_BASE;
                         let dest_name = format!("dplayer{avatar_id}.fox");
                         let dest_path = species_dir.join(&dest_name);
-                        let srv = server_code
-                            .filter(|c| *c != ' ' && c.is_ascii_alphanumeric())
-                            .map(|c| c.to_string())
-                            .unwrap_or_default();
+                        let asset_dirs = dynamic_avatar_asset_dirs(server_code);
+                        let has_existing = if_newer_than.as_ref().is_some_and(|p| p.is_file());
                         let mut final_path = None;
+                        let mut last_error = "no dynamic avatar asset server responded".to_owned();
 
                         // 1. Try direct DPlayer<id>.fox first (matches official web client).
                         let direct_tmp = species_dir.join(format!("dplayer{avatar_id}_{suffix}.tmp"));
-                        let _ = std::fs::remove_file(&direct_tmp);
-                        let direct_url = format!(
-                            "https://apollo.furcadia.com/species{srv}/DPlayer{avatar_id}.fox"
-                        );
-                        let mut direct_cmd = furcadia_client::sys::command("curl");
-                        direct_cmd.args(["-fsSL", "--max-time", "25"]);
-                        let has_existing = if_newer_than.as_ref().is_some_and(|p| p.is_file());
-                        if let Some(ref existing) = if_newer_than {
-                            if existing.is_file() {
-                                direct_cmd.arg("-z").arg(existing);
-                            }
-                        }
-                        let direct_ok = direct_cmd
-                            .arg("-o")
-                            .arg(&direct_tmp)
-                            .arg(&direct_url)
-                            .output()
-                            .is_ok_and(|o| o.status.success());
-                        if direct_ok && has_existing && !direct_tmp.is_file() {
-                            // HTTP 304 Not Modified: keep cached file and skip .zip fallback.
+                        for dir in &asset_dirs {
                             let _ = std::fs::remove_file(&direct_tmp);
-                            let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
-                                file_id,
-                                path: None,
-                                error: None,
-                            });
-                            dl_ctx.request_repaint();
-                            return;
-                        }
-                        if direct_ok
-                            && direct_tmp.is_file()
-                            && FoxArchive::load(&direct_tmp).is_ok()
-                        {
-                            if replace_file_atomically(&direct_tmp, &dest_path).is_ok() {
-                                final_path = Some(dest_path.clone());
-                            }
-                        } else {
-                            let _ = std::fs::remove_file(&direct_tmp);
-                            // 2. Fallback to Avatar<id>.zip if direct .fox failed or was invalid.
-                            let zip_path =
-                                species_dir.join(format!("Avatar{avatar_id}_{suffix}.zip.tmp"));
-                            let stage_dir = species_dir.join(format!("stage_{file_id}_{suffix}"));
-                            let _ = std::fs::remove_file(&zip_path);
-                            let _ = std::fs::remove_dir_all(&stage_dir);
                             let url = format!(
-                                "https://apollo.furcadia.com/species{srv}/Avatar{avatar_id}.zip"
+                                "https://apollo.furcadia.com/species{dir}/DPlayer{avatar_id}.fox"
                             );
                             let mut cmd = furcadia_client::sys::command("curl");
                             cmd.args(["-fsSL", "--max-time", "25"]);
-                            if let Some(ref existing) = if_newer_than {
-                                if existing.is_file() {
-                                    cmd.arg("-z").arg(existing);
+                            if let Some(existing) = if_newer_than.as_ref().filter(|p| p.is_file()) {
+                                cmd.arg("-z").arg(existing);
+                            }
+                            let output = match cmd.arg("-o").arg(&direct_tmp).arg(&url).output() {
+                                Ok(output) => output,
+                                Err(e) => {
+                                    last_error = format!("{url}: could not start curl: {e}");
+                                    continue;
+                                }
+                            };
+                            if !output.status.success() {
+                                last_error = format!("{url}: {}", curl_failure_detail(&output));
+                                continue;
+                            }
+                            if !direct_tmp.is_file() {
+                                // HTTP 304 Not Modified: keep the cached archive.
+                                if has_existing {
+                                    let _ = std::fs::remove_file(&direct_tmp);
+                                    let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
+                                        file_id,
+                                        path: None,
+                                        error: None,
+                                    });
+                                    dl_ctx.request_repaint();
+                                    return;
+                                }
+                                last_error = format!("{url}: empty response");
+                                continue;
+                            }
+                            match FoxArchive::load(&direct_tmp) {
+                                Ok(_) => match replace_file_atomically(&direct_tmp, &dest_path) {
+                                    Ok(()) => {
+                                        final_path = Some(dest_path.clone());
+                                        break;
+                                    }
+                                    Err(e) => {
+                                        last_error =
+                                            format!("could not save downloaded archive: {e}");
+                                    }
+                                },
+                                Err(e) => {
+                                    last_error = format!("{url}: not a valid FOX archive ({e})");
                                 }
                             }
-                            let curl_ok = cmd
-                                .arg("-o")
-                                .arg(&zip_path)
-                                .arg(&url)
-                                .output()
-                                .is_ok_and(|o| o.status.success());
-                            if curl_ok && zip_path.is_file() {
-                                let _ = std::fs::create_dir_all(&stage_dir);
-                                let unzip_ok = extract_zip_archive(&zip_path, &stage_dir).is_ok();
-                                if unzip_ok {
-                                    let found = FurcadiaApp::find_file_case_insensitive(
-                                        &stage_dir,
-                                        &dest_name,
-                                    )
-                                    .or_else(|| {
-                                        std::fs::read_dir(&stage_dir).ok().and_then(|rd| {
-                                            rd.flatten()
-                                                .map(|e| e.path())
-                                                .find(|p| {
-                                                    p.extension()
-                                                        .and_then(|s| s.to_str())
-                                                        .is_some_and(|e| {
-                                                            e.eq_ignore_ascii_case("fox")
-                                                        })
-                                                })
-                                        })
-                                    });
-                                    if let Some(src) = found {
-                                        if FoxArchive::load(&src).is_ok()
-                                            && replace_file_atomically(&src, &dest_path).is_ok()
-                                        {
-                                            final_path = Some(dest_path);
-                                        }
+                            let _ = std::fs::remove_file(&direct_tmp);
+                        }
+
+                        // 2. Fall back to Avatar<id>.zip if no direct .fox succeeded.
+                        let zip_path =
+                            species_dir.join(format!("Avatar{avatar_id}_{suffix}.zip.tmp"));
+                        let stage_dir = species_dir.join(format!("stage_{file_id}_{suffix}"));
+                        if final_path.is_none() {
+                            'zip: for dir in &asset_dirs {
+                                let _ = std::fs::remove_file(&zip_path);
+                                let _ = std::fs::remove_dir_all(&stage_dir);
+                                let url = format!(
+                                    "https://apollo.furcadia.com/species{dir}/Avatar{avatar_id}.zip"
+                                );
+                                let mut cmd = furcadia_client::sys::command("curl");
+                                cmd.args(["-fsSL", "--max-time", "25"]);
+                                if let Some(existing) = if_newer_than.as_ref().filter(|p| p.is_file())
+                                {
+                                    cmd.arg("-z").arg(existing);
+                                }
+                                let output = match cmd.arg("-o").arg(&zip_path).arg(&url).output() {
+                                    Ok(output) => output,
+                                    Err(e) => {
+                                        last_error = format!("{url}: could not start curl: {e}");
+                                        continue;
+                                    }
+                                };
+                                if !output.status.success() {
+                                    last_error = format!("{url}: {}", curl_failure_detail(&output));
+                                    continue;
+                                }
+                                if !zip_path.is_file() {
+                                    last_error = format!("{url}: empty response");
+                                    continue;
+                                }
+                                if extract_zip_archive(&zip_path, &stage_dir).is_err() {
+                                    last_error = format!("{url}: not a valid ZIP archive");
+                                    continue;
+                                }
+                                let found = FurcadiaApp::find_file_case_insensitive(
+                                    &stage_dir,
+                                    &dest_name,
+                                )
+                                .or_else(|| {
+                                    std::fs::read_dir(&stage_dir).ok().and_then(|rd| {
+                                        rd.flatten()
+                                            .map(|e| e.path())
+                                            .find(|p| {
+                                                p.extension()
+                                                    .and_then(|s| s.to_str())
+                                                    .is_some_and(|e| {
+                                                        e.eq_ignore_ascii_case("fox")
+                                                    })
+                                            })
+                                    })
+                                });
+                                let Some(src) = found else {
+                                    last_error = format!("{url}: archive has no .fox file");
+                                    continue;
+                                };
+                                if let Err(e) = FoxArchive::load(&src) {
+                                    last_error = format!("{url}: not a valid FOX archive ({e})");
+                                    continue;
+                                }
+                                match replace_file_atomically(&src, &dest_path) {
+                                    Ok(()) => {
+                                        final_path = Some(dest_path.clone());
+                                        break 'zip;
+                                    }
+                                    Err(e) => {
+                                        last_error =
+                                            format!("could not save downloaded archive: {e}");
                                     }
                                 }
                             }
-                            let _ = std::fs::remove_file(&zip_path);
-                            let _ = std::fs::remove_dir_all(&stage_dir);
                         }
+                        let _ = std::fs::remove_file(&zip_path);
+                        let _ = std::fs::remove_dir_all(&stage_dir);
                         let _ = std::fs::remove_file(&direct_tmp);
+                        let error = if final_path.is_none() {
+                            Some(last_error)
+                        } else {
+                            None
+                        };
                         let _ = dl_tx.send(NetToUi::SpeciesDownloaded {
                             file_id,
                             path: final_path,
-                            error: None,
+                            error,
                         });
                         dl_ctx.request_repaint();
                     });
@@ -19484,8 +19655,8 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                                 if let Some(desc) = pending_desc.take() {
                                     let _ = cl.send_command(&ClientCommand::Desc(desc));
                                 }
-                                if let Some(colors) = pending_colors.take() {
-                                    let _ = cl.send_command(&ClientCommand::Color(colors));
+                                if let Some(colors_raw) = pending_colors.take() {
+                                    let _ = cl.send_command(&ClientCommand::ColorCode(colors_raw));
                                 }
                                 let _ = tx.send(NetToUi::Connected {
                                     seq: active_seq,
@@ -19803,6 +19974,17 @@ fn decompress_furcadia_lzw(src: &[u8]) -> Option<Vec<u8>> {
     }
 
     Some(out)
+}
+
+/// Human-readable reason a curl download failed (`curl -f` reports the HTTP error on stderr).
+fn curl_failure_detail(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        format!("curl exited with {}", output.status)
+    } else {
+        stderr.to_owned()
+    }
 }
 
 fn replace_file_atomically(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
@@ -21782,5 +21964,70 @@ mod tests {
                 assert_eq!(s.fract(), 0.0, "non-integer font size {s} for base {sz}");
             }
         }
+    }
+
+    #[test]
+    fn avatar_species_label_covers_stock_digo_local_and_morph_ids() {
+        assert_eq!(avatar_species_label(5), "Musteline (#5)");
+        assert_eq!(avatar_species_label(96), "Hyooman (#96)");
+        // Dynamic avatars download as `DPlayer<species - 135>.fox`.
+        assert_eq!(avatar_species_label(583), "Digo avatar #448");
+        assert_eq!(avatar_species_label(1003), "Local species #3");
+        // Morph ids pack `variant * 2000 + base` (24583 = 12 * 2000 + 583).
+        assert_eq!(avatar_species_label(24583), "Digo avatar #448 (variant 12)");
+        assert_eq!(avatar_species_label(2104), "Gryffe (#104, variant 1)");
+        assert_eq!(avatar_species_label(20), "Unknown species (#20)");
+        assert!(is_avatar_species(24583));
+        assert!(is_avatar_species(1080));
+        assert!(!is_avatar_species(0));
+        assert!(!is_avatar_species(1500));
+    }
+
+    #[test]
+    fn account_appearance_summary_names_digo_avatars_instead_of_raw_ids() {
+        let appearance = AvatarAppearance {
+            species_id: 24583,
+            gender: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            account_appearance_summary(&appearance),
+            "Digo avatar #448 (variant 12) · Male"
+        );
+    }
+
+    #[test]
+    fn dynamic_avatar_asset_dirs_try_server_code_then_live_tree() {
+        let expected = |dirs: [&str; 3]| dirs.map(str::to_owned).to_vec();
+        assert_eq!(dynamic_avatar_asset_dirs(None), expected(["", "1", "S"]));
+        // A code Apollo hosts (`S`) is tried first, then the live tree.
+        assert_eq!(
+            dynamic_avatar_asset_dirs(Some('S')),
+            expected(["S", "", "1"])
+        );
+        assert_eq!(
+            dynamic_avatar_asset_dirs(Some('1')),
+            expected(["1", "", "S"])
+        );
+        // Any other code is still tried, but the live tree follows so the avatar loads.
+        assert_eq!(
+            dynamic_avatar_asset_dirs(Some('A')),
+            vec!["A", "", "1", "S"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(dynamic_avatar_asset_dirs(Some(' ')), expected(["", "1", "S"]));
+    }
+
+    #[test]
+    fn desc_preview_text_drops_markup_and_keeps_paragraphs() {
+        let raw = "<i>Black fur</i><br>and a <font color='#fff'>silver</font> tail\
+<hr><img src='fsh://desctags.fsh:3'>plain &amp; simple";
+        assert_eq!(
+            desc_preview_text(raw),
+            "Black fur\nand a silver tail\nplain & simple"
+        );
+        assert_eq!(desc_preview_text(""), "");
     }
 }
