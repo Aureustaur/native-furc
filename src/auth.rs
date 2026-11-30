@@ -23,6 +23,8 @@ pub struct CharacterSummary {
     pub colors: String,
     /// Last portrait value returned by `clogin.php`; may be a portrait slot index (`1..=16`) or a `pp<id>` file ID (`> 16`).
     pub last_port: Option<u32>,
+    /// Last special (Digo/costume) avatar species reported by `clogin.php` (`lastspeci`), if any.
+    pub last_species: Option<u16>,
     pub last_login: String,
     pub desc: String,
 }
@@ -212,6 +214,9 @@ pub fn parse_clogin_xml(xml: &str) -> Result<AccountInfo, AuthError> {
             last_port: extract_attr(char_tag, "lastport")
                 .and_then(|v| v.parse().ok())
                 .filter(|&v| v > 0),
+            last_species: extract_attr(char_tag, "lastspeci")
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|&v| v > 0),
             last_login: extract_attr(char_tag, "lastlogin").unwrap_or_default(),
             desc,
         });
@@ -383,8 +388,20 @@ mod tests {
         assert_eq!(info.characters[0].id, "43091366");
         assert_eq!(info.characters[0].name, "Tactful");
         assert_eq!(info.characters[0].desc, "Hello & welcome!");
+        assert_eq!(info.characters[0].last_species, None);
+        // 16-byte `'w'` color code: 12 color slots, gender 0, species 5 (Musteline).
+        let app = crate::furc_colors::parse_color_code(&info.characters[0].colors);
+        assert_eq!(app.species_id, 5);
+        assert_eq!(app.gender, 0);
         assert_eq!(info.characters[1].id, "43091367");
         assert_eq!(info.characters[1].name, "Tactful Predator");
+    }
+
+    #[test]
+    fn parse_clogin_reads_last_special_species() {
+        let sample = r#"<characterselect><account id="1" email="a@b.c"><char id="2" name="Human" colors="w6'(6&gt;'5/3(%3#(#" lastspeci="96" lastport="0"/></account></characterselect>"#;
+        let info = parse_clogin_xml(sample).unwrap();
+        assert_eq!(info.characters[0].last_species, Some(96));
     }
 
     #[test]

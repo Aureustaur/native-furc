@@ -105,6 +105,9 @@ pub struct ClientConfig {
     pub window_maximized: bool,
     /// Saved custom portrait `pp<id>` per normalized character shortname.
     pub character_portraits: std::collections::BTreeMap<String, u32>,
+    /// Saved avatar species ID per normalized character shortname. `clogin.php` only returns
+    /// color-only color codes, so the species is learned from the live server instead.
+    pub character_species: std::collections::BTreeMap<String, u16>,
 }
 
 impl Default for ClientConfig {
@@ -184,6 +187,7 @@ impl Default for ClientConfig {
             window_height: 800,
             window_maximized: false,
             character_portraits: std::collections::BTreeMap::new(),
+            character_species: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -384,6 +388,11 @@ impl ClientConfig {
         for (k, &v) in &shared.character_portraits {
             if !k.is_empty() && v > 0 {
                 self.character_portraits.insert(k.clone(), v);
+            }
+        }
+        for (k, &v) in &shared.character_species {
+            if !k.is_empty() && v > 0 {
+                self.character_species.insert(k.clone(), v);
             }
         }
     }
@@ -648,6 +657,21 @@ impl ClientConfig {
                             })
                             .collect();
                     }
+                    "character_species" => {
+                        cfg.character_species = v
+                            .split(',')
+                            .filter_map(|entry| {
+                                let (name, id_str) = entry.trim().split_once(':')?;
+                                let key: String = name
+                                    .chars()
+                                    .filter(|c| c.is_ascii_alphanumeric())
+                                    .map(|c| c.to_ascii_lowercase())
+                                    .collect();
+                                let species = id_str.trim().parse::<u16>().ok()?;
+                                (!key.is_empty() && species > 0).then_some((key, species))
+                            })
+                            .collect();
+                    }
                     _ => {}
                 }
             }
@@ -698,8 +722,15 @@ impl ClientConfig {
             .map(|(k, v)| format!("{k}:{v}"))
             .collect::<Vec<_>>()
             .join(",");
+        let species_str: String = self
+            .character_species
+            .iter()
+            .filter(|(k, &v)| !k.is_empty() && v > 0)
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect::<Vec<_>>()
+            .join(",");
         let mut serialized = format!(
-            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\n",
+            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\ncharacter_species={}\n",
             self.remember_email,
             self.remember_password,
             self.auto_login,
@@ -772,7 +803,8 @@ impl ClientConfig {
             self.window_width,
             self.window_height,
             self.window_maximized,
-            portraits_str
+            portraits_str,
+            species_str
         );
         for (character, nicknames) in &self.mention_nicknames_by_character {
             let key: String = character
@@ -884,6 +916,7 @@ mod tests {
                 ("amaladevi".into(), 248815),
                 ("aureusktharr".into(), 257927),
             ]),
+            character_species: std::collections::BTreeMap::from([("aureusktharr".into(), 96)]),
         };
         let s = cfg.serialize();
         let parsed = ClientConfig::parse(&s);

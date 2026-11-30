@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="3.0.0"
+VERSION="3.0.1"
 APP_NAME="Furcadia Native Client"
 ARCH="$(uname -m)"
 DMG_STAGE="$ROOT_DIR/dist/macos-dmg-stage"

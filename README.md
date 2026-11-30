@@ -240,6 +240,8 @@ Local configuration is stored at `~/.config/furcadia-native/config.ini` on Linux
 
 ## Project status
 
+Release 3.0.1 is a patch release for the 3.0.0 milestone. The Character Select screen now shows each account character's real appearance before it has been played in this client: species, gender, colors, saved description, costume/Digo avatar species, and custom portrait are read from the account character list, and the species the game server reports in-world is remembered per character for account color codes that only carry colors. The picker no longer substitutes the default Rodent portrait while a species archive is loading, and left-clicking a name in chat now looks at that player (right-click still opens the player menu).
+
 Release 3.0.0 is a milestone release aimed at resolving most of the major reported issues. It adds a downloader (in first-run setup and Settings → Cached Downloads) for Furcadia's default species and avatar patches, maps, DragonSpeak scripts, music, and client sounds with full cache reset/reload and background completion if the setup window is closed. The download is bandwidth-capped, retry-limited, and extracts only runtime assets. This release also adds Wayland-ready Flatpak packaging, per-character mention nicknames, safer first-run defaults, ↻ Refresh portrait and cache updates on the character select screen, and continues the 2.3.0 character, chat, and asset improvements. The full suite passes 125 tests. macOS testers are still needed to exercise the Mac build and report remaining issues.
 
 Thank you to the testers who helped with this release. Your help is greatly appreciated!

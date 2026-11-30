@@ -2249,6 +2249,9 @@ struct FurcadiaApp {
     remappable_portraits: std::collections::HashSet<u32>,
     pending_portrait_downloads: std::collections::HashSet<u32>,
     player_portrait_ids: HashMap<String, u32>,
+    /// Species learned from the live server per normalized character name. The account list only
+    /// returns color-only color codes, so this is what keeps picker portraits on the right avatar.
+    character_species: HashMap<String, u16>,
     smiley_textures: Vec<Option<TextureHandle>>,
     desctag_textures: Vec<Option<TextureHandle>>,
     chat_img_textures: HashMap<String, Option<TextureHandle>>,
@@ -2889,6 +2892,11 @@ impl FurcadiaApp {
                 .iter()
                 .map(|(k, &v)| (k.clone(), v))
                 .collect(),
+            character_species: cfg
+                .character_species
+                .iter()
+                .map(|(k, &v)| (k.clone(), v))
+                .collect(),
             smiley_textures,
             desctag_textures,
             chat_img_textures: HashMap::new(),
@@ -3118,8 +3126,7 @@ impl FurcadiaApp {
         }
         let mut cfg = ClientConfig {
             email: self.email.clone(),
-            character,
-            password: self.password.clone(),
+            character,            password: self.password.clone(),
             remember_email: self.remember_email,
             remember_password: self.remember_password,
             auto_login: self.auto_login,
@@ -3173,6 +3180,12 @@ impl FurcadiaApp {
             window_height: self.window_height,
             window_maximized: self.window_maximized,
             character_portraits,
+            character_species: self
+                .character_species
+                .iter()
+                .filter(|(key, &sp)| !key.is_empty() && sp > 0)
+                .map(|(key, &sp)| (key.clone(), sp))
+                .collect(),
             ..ClientConfig::default()
         };
         self.colors.write_to_config(&mut cfg);
@@ -4991,16 +5004,64 @@ impl FurcadiaApp {
         ctx: &egui::Context,
         id: &str,
         colors: &str,
+        appearance: &AvatarAppearance,
     ) -> Option<TextureHandle> {
         if colors.is_empty() {
             return None;
         }
-        let app = furcadia_client::parse_color_code(colors);
+        let sp = if appearance.species_id == 0 {
+            1
+        } else {
+            appearance.species_id
+        };
+        let (file_id, _) = self.resolve_species_spec(sp as usize);
+        let cache_key = self.ensure_species_cache(file_id);
+        // Never borrow another species' portrait: the old fallback drew a Rodent for every
+        // species whose archive was still missing or downloading.
+        if cache_key != file_id
+            || !self
+                .species_caches
+                .get(&cache_key)
+                .is_some_and(FoxSpriteCache::is_loaded)
+        {
+            return None;
+        }
         self.portrait_for_appearance(
             ctx,
-            &app,
-            format!("char:{id}:{colors}:{}:{}:{:?}", app.species_id, app.gender, app.color_key),
+            appearance,
+            format!(
+                "char:{id}:{colors}:{}:{}:{:?}",
+                appearance.species_id, appearance.gender, appearance.color_key
+            ),
         )
+    }
+
+    /// Appearance for a character in the account list.
+    ///
+    /// `clogin.php` returns the full color code (colors + gender + species) for the character's
+    /// last look, and `lastspeci` for a Digo/costume avatar that replaces the base species. A
+    /// species learned from the live server wins, since the account list can also report a
+    /// color-only code.
+    fn account_character_appearance(
+        &self,
+        name: &str,
+        colors: &str,
+        species_attr: &str,
+        last_species: Option<u16>,
+    ) -> AvatarAppearance {
+        let mut app = furcadia_client::parse_color_code(colors);
+        let learned = self.character_species.get(&shortname_key(name)).copied();
+        // Digo/costume species live in the documented avatar range; ignore stray values.
+        let digo = last_species.filter(|&sp| (1..=200).contains(&sp));
+        let attr = species_attr
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|&sp| sp > 0);
+        if let Some(sp) = learned.or(digo).or(attr).filter(|&sp| sp > 0) {
+            app.species_id = sp;
+        }
+        app
     }
 
     /// Prefer the character's saved custom port when one is known.
@@ -5011,32 +5072,53 @@ impl FurcadiaApp {
         name: &str,
         colors: &str,
         last_port: Option<u32>,
+        appearance: &AvatarAppearance,
     ) -> Option<TextureHandle> {
         let name_key = shortname_key(name);
-        let app = furcadia_client::parse_color_code(colors);
         if let Some(pid) = resolve_custom_portrait_id(&self.player_portrait_ids, &name_key, last_port)
         {
-            if let Some(tex) = self.custom_portrait_texture(ctx, pid, &app) {
+            if let Some(tex) = self.custom_portrait_texture(ctx, pid, appearance) {
                 return Some(tex);
             }
         }
-        self.character_portrait(ctx, id, colors)
+        self.character_portrait(ctx, id, colors, appearance)
     }
 
     /// Keep the account picker in sync with the authoritative appearance received in-world.
     fn sync_selected_character_colors(&mut self) {
+        let self_name = self.world.self_name.clone();
         let live = self
             .world
             .self_uid
             .and_then(|uid| self.world.avatars.get(&uid))
-            .map(|avatar| (avatar.name.clone(), avatar.colors.clone()));
-        let Some((name, colors)) = live.filter(|(_, colors)| !colors.is_empty()) else {
-            return;
-        };
-        let Some(info) = self.account_info.as_mut() else {
+            .map(|avatar| {
+                (
+                    self_name.clone().unwrap_or_else(|| avatar.name.clone()),
+                    avatar.colors.clone(),
+                    avatar.appearance.species_id,
+                )
+            });
+        let Some((name, colors, species)) = live else {
             return;
         };
         let live_key = shortname_key(&name);
+        if live_key.is_empty() {
+            return;
+        }
+        // Remember the server-provided species so picker portraits survive restarts; the account
+        // list's color codes are color-only and cannot carry it.
+        let named = !name.starts_with('#');
+        if named && species > 0 && self.character_species.get(&live_key).copied() != Some(species) {
+            self.character_species.insert(live_key.clone(), species);
+            self.char_portraits.clear();
+            self.save_config();
+        }
+        if colors.is_empty() {
+            return;
+        }
+        let Some(info) = self.account_info.as_mut() else {
+            return;
+        };
         if let Some(character) = info
             .characters
             .iter_mut()
@@ -5192,16 +5274,22 @@ impl FurcadiaApp {
             let key = format!("self:{}:{}:{:?}", app.species_id, app.gender, app.color_key);
             return self.portrait_for_appearance(ctx, &app, key);
         }
-        let (id, colors) = self
-            .selected_character()
-            .map(|c| (c.id.clone(), c.colors.clone()))?;
+        let (id, colors, name, species_attr, last_species) = self.selected_character().map(|c| {
+            (
+                c.id.clone(),
+                c.colors.clone(),
+                c.name.clone(),
+                c.species.clone(),
+                c.last_species,
+            )
+        })?;
+        let app = self.account_character_appearance(&name, &colors, &species_attr, last_species);
         if let Some(pid) = self.self_custom_portrait_id() {
-            let app = furcadia_client::parse_color_code(&colors);
             if let Some(tex) = self.custom_portrait_texture(ctx, pid, &app) {
                 return Some(tex);
             }
         }
-        self.character_portrait(ctx, &id, &colors)
+        self.character_portrait(ctx, &id, &colors, &app)
     }
 
     fn resolve_species_spec(&self, sp_id: usize) -> (usize, u16) {
@@ -10427,7 +10515,15 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 }
                             }
 
-                            let tiles: Vec<(usize, String, String, String, Option<u32>)> = self
+                            let tiles: Vec<(
+                                usize,
+                                String,
+                                String,
+                                String,
+                                Option<u32>,
+                                String,
+                                Option<u16>,
+                            )> = self
                                 .account_info
                                 .as_ref()
                                 .map(|info| {
@@ -10441,6 +10537,8 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                 c.name.replace('|', " "),
                                                 c.colors.clone(),
                                                 c.last_port,
+                                                c.species.clone(),
+                                                c.last_species,
                                             )
                                         })
                                         .collect()
@@ -10470,14 +10568,30 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                             }
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                                for (idx, id, name, colors, last_port) in &tiles {
+                                                for (
+                                                    idx,
+                                                    id,
+                                                    name,
+                                                    colors,
+                                                    last_port,
+                                                    species_attr,
+                                                    last_species,
+                                                ) in &tiles
+                                                {
                                                     let selected = *idx == self.selected_char_idx;
+                                                    let appearance = self.account_character_appearance(
+                                                        name,
+                                                        colors,
+                                                        species_attr,
+                                                        *last_species,
+                                                    );
                                                     let portrait = self.account_character_portrait(
                                                         ctx,
                                                         id,
                                                         name,
                                                         colors,
                                                         *last_port,
+                                                        &appearance,
                                                     );
                                                     let tile_size = Vec2::new(112.0, 134.0);
                                                     let (rect, resp) =
@@ -10538,7 +10652,10 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                                             Color32::from_rgb(200, 190, 235)
                                                         },
                                                     );
-                                                    let resp = resp.on_hover_text(name.as_str());
+                                                    let resp = resp.on_hover_text(format!(
+                                                        "{name}\n{}",
+                                                        account_appearance_summary(&appearance)
+                                                    ));
                                                     if resp.double_clicked() {
                                                         play_idx = Some(*idx);
                                                     } else if resp.clicked() {
@@ -10654,6 +10771,17 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     if let Some(ch) = self.selected_character() {
+                                        let appearance = self.account_character_appearance(
+                                            &ch.name,
+                                            &ch.colors,
+                                            &ch.species,
+                                            ch.last_species,
+                                        );
+                                        ui.label(
+                                            RichText::new(account_appearance_summary(&appearance))
+                                                .size(12.0)
+                                                .color(GOLD),
+                                        );
                                         ui.label(
                                             RichText::new(format!("Colors: {}", ch.colors))
                                                 .size(11.0)
@@ -14919,6 +15047,12 @@ Light: {} | Amb: {} | Elev: {:?}",
 
     fn handle_chat_click_action(&mut self, action: ChatClickAction) {
         match action {
+            ChatClickAction::LookPlayer { short_name } => {
+                let short = wire_player_name(&short_name);
+                if !short.is_empty() {
+                    self.request_player_look(&short);
+                }
+            }
             ChatClickAction::OpenPlayerMenu {
                 display_name,
                 short_name,
@@ -14954,14 +15088,11 @@ Light: {} | Amb: {} | Elev: {:?}",
                 self.context_menu_avatar = Some(ContextMenuTarget {
                     uid,
                     display_name: disp,
-                    short_name: short.clone(),
+                    short_name: short,
                     is_self,
                     anchor_pos: pos,
                     opened_this_frame: true,
                 });
-                if self.is_connected {
-                    self.request_player_look(&short);
-                }
             }
             ChatClickAction::EnterDreamUrl(url) => {
                 self.send_raw_cmd(&format!("fdl {url}"));
@@ -17050,6 +17181,7 @@ fn render_chat_image_span(
 
 #[derive(Debug, Clone)]
 enum ChatClickAction {
+    LookPlayer { short_name: String },
     OpenPlayerMenu {
         display_name: String,
         short_name: String,
@@ -17130,6 +17262,71 @@ fn split_inline_chat_codes(s: &str) -> Vec<InlineChatPart<'_>> {
         parts.push(InlineChatPart::Text(&s[last..]));
     }
     parts
+}
+
+/// Name of a Furcadia avatar species ID (see the documented base and special species).
+fn species_display_name(species_id: u16) -> &'static str {
+    match species_id {
+        1 => "Rodent",
+        2 => "Equine",
+        3 => "Feline",
+        4 => "Canine",
+        5 => "Musteline",
+        6 => "Lapine",
+        7 => "Squirrel",
+        8 => "Bovine",
+        9 => "Ursine",
+        10 => "Bugge",
+        96 => "Hyooman",
+        97 => "Eagle",
+        98 => "Kitterwing",
+        99 => "Kirin (magic)",
+        102 => "Dragon",
+        103 => "Phoenix",
+        104 => "Gryffe",
+        105 => "Kiwi",
+        106 => "Kitterwing (magic)",
+        107 => "Wolven Ferian",
+        108 => "Tygard Ferian",
+        109 => "Leonen Ferian",
+        110 => "Werewolf",
+        111 => "Penguin",
+        112 => "Bat",
+        113 => "Foxen Ferian",
+        114 => "Flox",
+        115 => "Unicorn",
+        116 => "Furling",
+        117 => "Chinchilla",
+        118 => "Toasterwing",
+        119 => "Kirin",
+        120 => "Noble Canine",
+        121 => "Noble Feline",
+        122 => "Reindeer",
+        123 => "Catten Ferian",
+        124 => "Owlen Ferian",
+        125 => "Lovebird",
+        126 => "Rabben",
+        _ => "Unknown",
+    }
+}
+
+fn gender_display_name(gender: u8) -> &'static str {
+    match gender {
+        0 => "Female",
+        1 => "Male",
+        _ => "Unspecified",
+    }
+}
+
+/// One-line species/gender summary for an account character's known appearance.
+fn account_appearance_summary(appearance: &AvatarAppearance) -> String {
+    let name = species_display_name(appearance.species_id);
+    let species = if name == "Unknown" {
+        format!("Species #{}", appearance.species_id)
+    } else {
+        format!("{name} (#{})", appearance.species_id)
+    };
+    format!("{species} · {}", gender_display_name(appearance.gender))
 }
 
 fn name_badge_chat_color(is_self: bool) -> Color32 {
@@ -17319,7 +17516,11 @@ fn render_chat_line(
                                 .add(egui::Label::new(rt).sense(egui::Sense::click()))
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_text(format!("{text}\nPlayer: {short}"));
-                            if resp.secondary_clicked() {
+                            if resp.clicked() {
+                                *action_out = Some(ChatClickAction::LookPlayer {
+                                    short_name: short.to_owned(),
+                                });
+                            } else if resp.secondary_clicked() {
                                 let pos = resp
                                     .interact_pointer_pos()
                                     .unwrap_or_else(|| resp.rect.left_bottom());
@@ -17364,7 +17565,11 @@ fn render_chat_line(
                             .add(egui::Label::new(rt.underline()).sense(egui::Sense::click()))
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(format!("{peer}\nPlayer profile and actions"));
-                        if resp.secondary_clicked() {
+                        if resp.clicked() {
+                            *action_out = Some(ChatClickAction::LookPlayer {
+                                short_name: wire_player_name(peer),
+                            });
+                        } else if resp.secondary_clicked() {
                             let pos = resp
                                 .interact_pointer_pos()
                                 .unwrap_or_else(|| resp.rect.left_bottom());
@@ -17483,7 +17688,11 @@ fn render_linked_inline_codes(
                         .add(egui::Label::new(rich).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(format!("{segment}\nPlayer: {short}"));
-                    if response.secondary_clicked() {
+                    if response.clicked() {
+                        *action_out = Some(ChatClickAction::LookPlayer {
+                            short_name: short.to_owned(),
+                        });
+                    } else if response.secondary_clicked() {
                         let pos = response
                             .interact_pointer_pos()
                             .unwrap_or_else(|| response.rect.left_bottom());
