@@ -2358,6 +2358,7 @@ struct FurcadiaApp {
     setup_asset_rx: Option<Receiver<SetupAssetMessage>>,
     setup_asset_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     setup_asset_last_started_at: Option<Instant>,
+    setup_asset_reset_caches_on_complete: bool,
     cache_report: Option<String>,
     /// Cached download file/byte counts, computed on demand for Settings.
     cache_usage: Option<CacheUsageStats>,
@@ -2400,7 +2401,7 @@ struct FurcadiaApp {
 }
 
 impl FurcadiaApp {
-    fn start_setup_asset_download(&mut self, ctx: &egui::Context) {
+    fn start_setup_asset_download_with_reset(&mut self, ctx: &egui::Context, reset_caches: bool) {
         if self.setup_asset_rx.is_some() {
             return;
         }
@@ -2430,8 +2431,67 @@ impl FurcadiaApp {
             received: 0,
             total: None,
         };
+        self.setup_asset_reset_caches_on_complete = reset_caches;
         self.setup_asset_cancel = Some(cancel);
         self.setup_asset_rx = Some(rx);
+    }
+
+    fn start_setup_asset_download(&mut self, ctx: &egui::Context) {
+        self.start_setup_asset_download_with_reset(ctx, false);
+    }
+
+    fn poll_setup_asset_download(&mut self, ctx: &egui::Context) {
+        let mut finished = false;
+        let mut reload_assets = false;
+        let mut reset_all_caches = false;
+        if let Some(rx) = &self.setup_asset_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(SetupAssetMessage::DownloadProgress { received, total }) => {
+                        self.setup_asset_status = SetupAssetStatus::Downloading { received, total };
+                    }
+                    Ok(SetupAssetMessage::ExtractProgress { extracted }) => {
+                        self.setup_asset_status = SetupAssetStatus::Extracting { extracted };
+                    }
+                    Ok(SetupAssetMessage::Complete { files, assets_root }) => {
+                        self.setup_asset_status = SetupAssetStatus::Complete { files };
+                        let should_reset = self.setup_asset_reset_caches_on_complete;
+                        if should_reset || self.assets.root.is_none() {
+                            self.assets.root = Some(assets_root);
+                            reload_assets = true;
+                        }
+                        if should_reset {
+                            reset_all_caches = true;
+                        }
+                        self.setup_asset_reset_caches_on_complete = false;
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                    }
+                    Ok(SetupAssetMessage::Failed(error)) => {
+                        self.setup_asset_status = SetupAssetStatus::Failed(error);
+                        self.setup_asset_reset_caches_on_complete = false;
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.setup_asset_reset_caches_on_complete = false;
+                        self.setup_asset_cancel = None;
+                        finished = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.setup_asset_rx = None;
+        }
+        if reset_all_caches {
+            self.clear_all_download_caches();
+        }
+        if reload_assets {
+            self.reload_default_asset_caches(ctx);
+        }
     }
 
     fn reload_default_asset_caches(&mut self, ctx: &egui::Context) {
@@ -2940,6 +3000,7 @@ impl FurcadiaApp {
             setup_asset_rx: None,
             setup_asset_cancel: None,
             setup_asset_last_started_at: None,
+            setup_asset_reset_caches_on_complete: false,
             cache_report: None,
             cache_usage: None,
             last_dream_explicit_url: None,
@@ -4485,6 +4546,11 @@ impl FurcadiaApp {
         if let Some(ch) = self.selected_character() {
             self.saved_character = ch.name.clone();
         }
+        self.char_portraits.clear();
+        self.custom_portrait_textures.clear();
+        self.custom_portrait_rgba.clear();
+        self.pending_portrait_downloads.clear();
+        self.refresh_cache_usage();
         self.trigger_login();
     }
 
@@ -8457,6 +8523,7 @@ impl eframe::App for FurcadiaApp {
         }
         self.poll_update_check();
         self.poll_update_install(ctx);
+        self.poll_setup_asset_download(ctx);
         if self.first_setup_open {
             self.render_first_setup_window(ctx);
         }
@@ -8784,46 +8851,7 @@ impl FurcadiaApp {
     }
 
     fn render_first_setup_window(&mut self, ctx: &egui::Context) {
-        let mut finished = false;
-        let mut reload_assets = false;
-        if let Some(rx) = &self.setup_asset_rx {
-            loop {
-                match rx.try_recv() {
-                    Ok(SetupAssetMessage::DownloadProgress { received, total }) => {
-                        self.setup_asset_status = SetupAssetStatus::Downloading { received, total };
-                    }
-                    Ok(SetupAssetMessage::ExtractProgress { extracted }) => {
-                        self.setup_asset_status = SetupAssetStatus::Extracting { extracted };
-                    }
-                    Ok(SetupAssetMessage::Complete { files, assets_root }) => {
-                        self.setup_asset_status = SetupAssetStatus::Complete { files };
-                        if self.assets.root.is_none() {
-                            self.assets.root = Some(assets_root);
-                            reload_assets = true;
-                        }
-                        self.setup_asset_cancel = None;
-                        finished = true;
-                    }
-                    Ok(SetupAssetMessage::Failed(error)) => {
-                        self.setup_asset_status = SetupAssetStatus::Failed(error);
-                        self.setup_asset_cancel = None;
-                        finished = true;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        self.setup_asset_cancel = None;
-                        finished = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if finished {
-            self.setup_asset_rx = None;
-        }
-        if reload_assets {
-            self.reload_default_asset_caches(ctx);
-        }
+        self.poll_setup_asset_download(ctx);
         let accent = self.ui_accent();
         let mut open = self.first_setup_open;
         egui::Window::new("Welcome — First-Time Setup")
@@ -9874,7 +9902,53 @@ impl FurcadiaApp {
                     self.clear_all_download_caches();
                     ctx.request_repaint();
                 }
+                let can_download_data = self.setup_asset_rx.is_none();
+                if ui
+                    .add_enabled(can_download_data, egui::Button::new("Download Furcadia Data"))
+                    .on_hover_text("Flush caches, download and install default Furcadia runtime assets, and reload")
+                    .clicked()
+                {
+                    self.clear_all_download_caches();
+                    self.start_setup_asset_download_with_reset(ctx, true);
+                    ctx.request_repaint();
+                }
             });
+            match &self.setup_asset_status {
+                SetupAssetStatus::Downloading { received, total } => {
+                    let status_text = if let Some(t) = total.as_ref().filter(|v| **v > 0) {
+                        format!(
+                            "Downloading Furcadia data: {} / {}",
+                            format_bytes(*received),
+                            format_bytes(*t),
+                        )
+                    } else {
+                        format!("Downloading Furcadia data: {}", format_bytes(*received))
+                    };
+                    ui.label(RichText::new(status_text).size(11.0).color(GOLD));
+                }
+                SetupAssetStatus::Extracting { extracted } => {
+                    ui.label(
+                        RichText::new(format!("Extracting Furcadia data: {extracted} file(s)"))
+                            .size(11.0)
+                            .color(GOLD),
+                    );
+                }
+                SetupAssetStatus::Complete { files } => {
+                    ui.label(
+                        RichText::new(format!("Furcadia data ready ({files} file(s) installed)."))
+                            .size(11.0)
+                            .color(Color32::from_rgb(130, 225, 145)),
+                    );
+                }
+                SetupAssetStatus::Failed(err) => {
+                    ui.label(
+                        RichText::new(format!("Furcadia data download failed: {err}"))
+                            .size(11.0)
+                            .color(Color32::LIGHT_RED),
+                    );
+                }
+                SetupAssetStatus::Idle => {}
+            }
             ui.horizontal(|ui| {
                 if ui.small_button("Refresh").clicked() {
                     self.refresh_cache_usage();
