@@ -195,6 +195,77 @@ pub fn color_code_byte_len(bytes: &[u8]) -> usize {
     parse_color_bytes_with_len(bytes).map(|(_, len)| len).unwrap_or(0)
 }
 
+/// Windows-1252 byte for a character, used to undo a CP1252 -> UTF-8 round trip.
+fn cp1252_byte(ch: char) -> Option<u8> {
+    let code = ch as u32;
+    if code < 0x80 || (0xA0..=0xFF).contains(&code) {
+        return Some(code as u8);
+    }
+    let byte = match ch {
+        '\u{20AC}' => 0x80,
+        '\u{201A}' => 0x82,
+        '\u{0192}' => 0x83,
+        '\u{201E}' => 0x84,
+        '\u{2026}' => 0x85,
+        '\u{2020}' => 0x86,
+        '\u{2021}' => 0x87,
+        '\u{02C6}' => 0x88,
+        '\u{2030}' => 0x89,
+        '\u{0160}' => 0x8A,
+        '\u{2039}' => 0x8B,
+        '\u{0152}' => 0x8C,
+        '\u{017D}' => 0x8E,
+        '\u{2018}' => 0x91,
+        '\u{2019}' => 0x92,
+        '\u{201C}' => 0x93,
+        '\u{201D}' => 0x94,
+        '\u{2022}' => 0x95,
+        '\u{2013}' => 0x96,
+        '\u{2014}' => 0x97,
+        '\u{02DC}' => 0x98,
+        '\u{2122}' => 0x99,
+        '\u{0161}' => 0x9A,
+        '\u{203A}' => 0x9B,
+        '\u{0153}' => 0x9C,
+        '\u{017E}' => 0x9E,
+        '\u{0178}' => 0x9F,
+        _ => return None,
+    };
+    Some(byte)
+}
+
+/// Undoes a Windows-1252 -> UTF-8 round trip that corrupted a stored color code.
+///
+/// A client that treated a color code as CP1252 text and wrote it back as UTF-8 turns every
+/// byte above `0x7F` into that code page's character (Human's species byte `0x83` becomes
+/// U+0192, i.e. `0xC6 0x92`), which then decodes as a huge Digo species. Only codes that are
+/// valid UTF-8 *and* contain a CP1252-only character are repaired, so genuine high bytes — which
+/// are never valid UTF-8 on their own — are left untouched.
+pub fn repair_color_code_mojibake(bytes: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return bytes.to_vec();
+    };
+    if text.is_ascii() {
+        return bytes.to_vec();
+    }
+    let mut repaired = Vec::with_capacity(bytes.len());
+    let mut cp1252_only = false;
+    for ch in text.chars() {
+        let Some(byte) = cp1252_byte(ch) else {
+            return bytes.to_vec();
+        };
+        if (0x80..=0x9F).contains(&byte) {
+            cp1252_only = true;
+        }
+        repaired.push(byte);
+    }
+    if cp1252_only && repaired.len() < bytes.len() {
+        repaired
+    } else {
+        bytes.to_vec()
+    }
+}
+
 /// Parse a raw Furcadia color code (e.g. `"w..."`, `"t..."`, `"u..."`).
 /// Matches `0x406880` in Furcadia.exe:
 /// - `'w'`: offset 35 (`'#'`), 12 color slots, gender (`& 3`), 2-byte Base220 species ID (`16` bytes full / `13` bytes color-only).
@@ -766,6 +837,28 @@ mod tests {
         let app2 = parse_color_code("w############$%#");
         assert_eq!(app2.gender, 1);
         assert_eq!(app2.species_id, 2);
+    }
+
+    #[test]
+    fn repair_undoes_cp1252_mojibake_color_codes() {
+        // Furcen: Human (96) male whose species byte `0x83` was written back as UTF-8 `0xC6 0x92`.
+        let mojibake = b"w+(F#I2&28'3'$\xc6\x92#";
+        let repaired = repair_color_code_mojibake(mojibake);
+        assert_eq!(repaired, b"w+(F#I2&28'3'$\x83#".to_vec());
+        let app = parse_color_bytes(&repaired);
+        assert_eq!((app.species_id, app.gender), (96, 1));
+
+        // Genuine high bytes are not valid UTF-8, so a real code is never "repaired".
+        let genuine = b"w+(F#I2&28'3'$\x83#";
+        assert_eq!(repair_color_code_mojibake(genuine), genuine.to_vec());
+        assert_eq!(
+            repair_color_code_mojibake(b"w6'(6>'5/3(%3#(#"),
+            b"w6'(6>'5/3(%3#(#".to_vec()
+        );
+
+        // Valid UTF-8 without a CP1252-only character is not mojibake.
+        let latin1 = b"w###########$\xc3\xa9#";
+        assert_eq!(repair_color_code_mojibake(latin1), latin1.to_vec());
     }
 
     #[test]

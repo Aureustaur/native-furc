@@ -21,6 +21,12 @@ pub struct CharacterSummary {
     pub name: String,
     pub species: String,
     pub colors: String,
+    /// Exact bytes of the `colors` attribute.
+    ///
+    /// Color codes are byte strings whose values go up to `0xFF` (species 96, used by
+    /// Humans, is `0x83`), so the human-readable [`Self::colors`] string cannot be used to
+    /// decode them without `String::from_utf8_lossy` corrupting the high bytes.
+    pub colors_raw: Vec<u8>,
     /// Last portrait value returned by `clogin.php`; may be a portrait slot index (`1..=16`) or a `pp<id>` file ID (`> 16`).
     pub last_port: Option<u32>,
     /// Last special (Digo/costume) avatar species reported by `clogin.php` (`lastspeci`), if any.
@@ -98,10 +104,10 @@ pub fn fetch_account_characters(email: &str, password: &str) -> Result<AccountIn
 
         match output {
             Ok(out) if out.status.success() => {
-                let raw = String::from_utf8_lossy(&out.stdout);
-                let (body, status_code) = split_curl_http_status(&raw);
+                let (body, status_code) = split_curl_http_status(&out.stdout);
                 if status_code == 400 {
-                    return Err(AuthError::AuthFailed(http_400_message(body)));
+                    let body = mapped_string(body);
+                    return Err(AuthError::AuthFailed(http_400_message(&body)));
                 }
                 if status_code == 0 || status_code >= 500 {
                     last_err = Some(AuthError::Transport(format!(
@@ -109,7 +115,7 @@ pub fn fetch_account_characters(email: &str, password: &str) -> Result<AccountIn
                     )));
                     continue;
                 }
-                match parse_clogin_xml(body) {
+                match parse_clogin_xml_bytes(body) {
                     Ok(info) => return Ok(info),
                     Err(err @ AuthError::AuthFailed(_)) => return Err(err),
                     Err(err) => {
@@ -147,12 +153,41 @@ fn form_url_encode(value: &str) -> String {
 
 /// Parses the XML response from `clogin.php`.
 pub fn parse_clogin_xml(xml: &str) -> Result<AccountInfo, AuthError> {
+    parse_clogin_xml_bytes(xml.as_bytes())
+}
+
+/// Maps each response byte to the char with the same value.
+///
+/// Color codes are byte strings whose values go up to `0xFF`; decoding the body as UTF-8
+/// first would replace an invalid high byte (species 96, used by Humans, is `0x83`) with
+/// U+FFFD and shift the gender/species fields. Parsing the mapped string keeps every byte,
+/// and text values are re-decoded with [`mapped_text`] afterwards.
+fn mapped_string(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
+
+/// Bytes of a value produced by [`mapped_string`] (one char per response byte).
+fn mapped_bytes(value: &str) -> Vec<u8> {
+    value.chars().map(|c| (c as u32 & 0xff) as u8).collect()
+}
+
+/// Decodes a value produced by [`mapped_string`] as UTF-8 text.
+fn mapped_text(value: &str) -> String {
+    String::from_utf8_lossy(&mapped_bytes(value)).into_owned()
+}
+
+/// Parses the raw `clogin.php` response body (see [`mapped_string`]).
+fn parse_clogin_xml_bytes(bytes: &[u8]) -> Result<AccountInfo, AuthError> {
+    let xml = mapped_string(bytes);
     let trimmed = xml.trim();
     if trimmed.is_empty() {
         return Err(AuthError::InvalidResponse("empty auth response".into()));
     }
 
-    if let Some(err_msg) = extract_tag_text(trimmed, "error").filter(|s| !s.is_empty()) {
+    if let Some(err_msg) = extract_tag_text(trimmed, "error")
+        .map(|s| mapped_text(&s))
+        .filter(|s| !s.is_empty())
+    {
         return Err(AuthError::AuthFailed(err_msg));
     }
 
@@ -165,8 +200,12 @@ pub fn parse_clogin_xml(xml: &str) -> Result<AccountInfo, AuthError> {
 
     let (account_id, email) = if let Some(account_tag) = find_open_tag(trimmed, "account") {
         (
-            extract_attr(account_tag, "id").unwrap_or_default(),
-            extract_attr(account_tag, "email").unwrap_or_default(),
+            extract_attr(account_tag, "id")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default(),
+            extract_attr(account_tag, "email")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default(),
         )
     } else {
         if let Some(msg) = extract_notice_tag(trimmed) {
@@ -199,25 +238,40 @@ pub fn parse_clogin_xml(xml: &str) -> Result<AccountInfo, AuthError> {
         } else if let Some(close_idx) = after_tag.find("</char>") {
             let inner = &after_tag[..close_idx];
             rest = &after_tag[close_idx + "</char>".len()..];
-            extract_tag_text(inner, "desc").unwrap_or_default()
+            extract_tag_text(inner, "desc")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default()
         } else {
             rest = after_tag;
             String::new()
         };
 
         let raw_name = extract_attr(char_tag, "name").unwrap_or_default();
+        let raw_colors = extract_attr(char_tag, "colors").unwrap_or_default();
+        // A stored code that went through a CP1252 -> UTF-8 round trip decodes as a huge Digo
+        // species instead of the character's real species; repair it before anything reads it,
+        // so the picker, the display string and the login `color` command all see the truth.
+        let colors_raw = crate::furc_colors::repair_color_code_mojibake(&mapped_bytes(&raw_colors));
+        let colors = String::from_utf8_lossy(&colors_raw).into_owned();
         characters.push(CharacterSummary {
-            id: extract_attr(char_tag, "id").unwrap_or_default(),
-            name: raw_name.replace('|', " "),
-            species: extract_attr(char_tag, "species").unwrap_or_default(),
-            colors: extract_attr(char_tag, "colors").unwrap_or_default(),
+            id: extract_attr(char_tag, "id")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default(),
+            name: mapped_text(&raw_name).replace('|', " "),
+            species: extract_attr(char_tag, "species")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default(),
+            colors,
+            colors_raw,
             last_port: extract_attr(char_tag, "lastport")
                 .and_then(|v| v.parse().ok())
                 .filter(|&v| v > 0),
             last_species: extract_attr(char_tag, "lastspeci")
                 .and_then(|v| v.parse::<u16>().ok())
                 .filter(|&v| v > 0),
-            last_login: extract_attr(char_tag, "lastlogin").unwrap_or_default(),
+            last_login: extract_attr(char_tag, "lastlogin")
+                .map(|v| mapped_text(&v))
+                .unwrap_or_default(),
             desc,
         });
     }
@@ -283,24 +337,33 @@ fn extract_tag_text(xml: &str, tag: &str) -> Option<String> {
     Some(unescape_xml(xml[content_start..content_start + close_rel].trim()))
 }
 
-fn split_curl_http_status(stdout: &str) -> (&str, u16) {
-    for marker in [HTTP_STATUS_MARKER, "__HTTP_STATUS__:"] {
-        if let Some((body, code_str)) = stdout.rsplit_once(marker) {
-            let code = code_str.trim().parse::<u16>().unwrap_or(0);
-            return (body, code);
+fn split_curl_http_status(stdout: &[u8]) -> (&[u8], u16) {
+    for marker in [
+        HTTP_STATUS_MARKER.as_bytes(),
+        b"__HTTP_STATUS__:".as_slice(),
+    ] {
+        if let Some(pos) = stdout.windows(marker.len()).rposition(|w| w == marker) {
+            let code = std::str::from_utf8(&stdout[pos + marker.len()..])
+                .ok()
+                .and_then(|s| s.trim().parse::<u16>().ok())
+                .unwrap_or(0);
+            return (&stdout[..pos], code);
         }
     }
     (stdout, 0)
 }
 
 fn extract_notice_tag(xml: &str) -> Option<String> {
-    ["msg", "message"]
-        .into_iter()
-        .find_map(|tag| extract_tag_text(xml, tag).filter(|s| !s.is_empty()))
+    ["msg", "message"].into_iter().find_map(|tag| {
+        extract_tag_text(xml, tag)
+            .map(|v| mapped_text(&v))
+            .filter(|s| !s.is_empty())
+    })
 }
 
 fn http_400_message(body: &str) -> String {
     if let Some(msg) = extract_tag_text(body, "error")
+        .map(|v| mapped_text(&v))
         .filter(|s| !s.is_empty())
         .or_else(|| extract_notice_tag(body))
     {
@@ -340,7 +403,7 @@ fn clean_error_body(raw: &str) -> String {
             break;
         }
     }
-    let unescaped = unescape_xml(&out);
+    let unescaped = mapped_text(&unescape_xml(&out));
     let collapsed = unescaped.split_whitespace().collect::<Vec<_>>().join(" ");
     const MAX_LEN: usize = 300;
     if collapsed.chars().count() <= MAX_LEN {
@@ -395,6 +458,56 @@ mod tests {
         assert_eq!(app.gender, 0);
         assert_eq!(info.characters[1].id, "43091367");
         assert_eq!(info.characters[1].name, "Tactful Predator");
+    }
+
+    #[test]
+    fn parse_clogin_preserves_high_color_code_bytes() {
+        // Human (species 96) male: 12 color slots, gender 1, species LE base220 `0x83`/`#`.
+        let mut body: Vec<u8> = b"<characterselect><account id=\"1\" email=\"a@b.c\"><char id=\"2\" name=\"Kasa\" colors=\"".to_vec();
+        body.push(b'w');
+        body.extend_from_slice(&[b'#'; 12]);
+        body.push(b'$');
+        body.extend_from_slice(&[0x83, b'#']);
+        body.extend_from_slice(
+            b"\" lastspeci=\"0\" lastport=\"0\"/></account></characterselect>",
+        );
+
+        let info = parse_clogin_xml_bytes(&body).unwrap();
+        let character = &info.characters[0];
+        assert_eq!(character.name, "Kasa");
+        assert_eq!(character.colors_raw.len(), 16);
+        let app = crate::furc_colors::parse_color_bytes(&character.colors_raw);
+        assert_eq!((app.species_id, app.gender), (96, 1));
+        // The lossy display string cannot carry that byte, which is why the picker decodes
+        // `colors_raw` instead.
+        let lossy = crate::furc_colors::parse_color_code(&character.colors);
+        assert_ne!(lossy.species_id, 96);
+    }
+
+    #[test]
+    fn parse_clogin_repairs_cp1252_mojibake_color_codes() {
+        // Furcen's stored code is one byte too long because Human's species byte `0x83` was
+        // written back as UTF-8 `0xC6 0x92` (U+0192). Repairing it yields species 96, male.
+        let mut body: Vec<u8> =
+            b"<characterselect><account id=\"1\" email=\"a@b.c\"><char id=\"2\" name=\"Furcen\" colors=\"w+(F#I2&28'3'$"
+                .to_vec();
+        body.extend_from_slice(&[0xc6, 0x92, b'#']);
+        body.extend_from_slice(b"\" lastspeci=\"0\" lastport=\"0\"/></account></characterselect>");
+
+        let info = parse_clogin_xml_bytes(&body).unwrap();
+        let character = &info.characters[0];
+        assert_eq!(character.colors_raw.len(), 16);
+        assert_eq!(&character.colors_raw[13..], &[0x24, 0x83, 0x23]);
+        let app = crate::furc_colors::parse_color_bytes(&character.colors_raw);
+        assert_eq!((app.species_id, app.gender), (96, 1));
+    }
+
+    #[test]
+    fn parse_clogin_decodes_utf8_names_after_byte_mapping() {
+        let sample = "<characterselect><account id=\"1\" email=\"a@b.c\"><char id=\"2\" name=\"A\u{2019}sh\" colors=\"w############$##\"/></account></characterselect>";
+        let info = parse_clogin_xml(sample).unwrap();
+        assert_eq!(info.characters[0].name, "A\u{2019}sh");
+        assert_eq!(info.characters[0].colors_raw.len(), 16);
     }
 
     #[test]

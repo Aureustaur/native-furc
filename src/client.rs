@@ -427,8 +427,8 @@ impl FurcadiaClient {
 
     /// Encodes and writes a `ClientCommand` to the server socket.
     pub fn send_command(&mut self, cmd: &ClientCommand) -> Result<(), ClientError> {
-        let encoded = cmd.encode()?;
-        self.reader.get_mut().write_all(encoded.as_bytes())?;
+        let encoded = cmd.encode_bytes()?;
+        self.reader.get_mut().write_all(&encoded)?;
         self.reader.get_mut().flush()?;
         Ok(())
     }

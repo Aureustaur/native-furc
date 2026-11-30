@@ -13,6 +13,8 @@ pub enum ProtocolError {
     InvalidNewline,
     /// Outgoing argument is empty where a non-empty value is required.
     EmptyField(&'static str),
+    /// Outgoing value contains bytes that cannot be represented as UTF-8.
+    NonUtf8Field(&'static str),
 }
 
 impl fmt::Display for ProtocolError {
@@ -20,6 +22,9 @@ impl fmt::Display for ProtocolError {
         match self {
             Self::InvalidNewline => write!(f, "command must not contain CR or LF characters"),
             Self::EmptyField(field) => write!(f, "field '{field}' must not be empty"),
+            Self::NonUtf8Field(field) => {
+                write!(f, "field '{field}' contains non-UTF-8 bytes; use encode_bytes")
+            }
         }
     }
 }
@@ -259,6 +264,12 @@ pub enum ClientCommand {
     Desc(String),
     /// Update character color/species code: `color <data>`.
     Color(String),
+    /// Update character color/species code from raw bytes.
+    ///
+    /// Color codes are byte strings whose values go up to `0xFF` (species 96, used by
+    /// Humans, is `0x83`), so they cannot be carried as a UTF-8 [`String`] without
+    /// corrupting the high bytes on the wire.
+    ColorCode(Vec<u8>),
     /// Local speech: `"<text>`.
     Say(String),
     /// Whisper to a player: `wh <target> <message>`.
@@ -499,6 +510,24 @@ pub fn build_pw_token() -> String {
 }
 
 impl ClientCommand {
+    /// Serializes the command into wire bytes, preserving raw color-code bytes.
+    pub fn encode_bytes(&self) -> Result<Vec<u8>, ProtocolError> {
+        if let Self::ColorCode(data) = self {
+            if data.is_empty() {
+                return Err(ProtocolError::EmptyField("color"));
+            }
+            if data.contains(&b'\n') || data.contains(&b'\r') {
+                return Err(ProtocolError::InvalidNewline);
+            }
+            let mut out = Vec::with_capacity(b"color \n".len() + data.len());
+            out.extend_from_slice(b"color ");
+            out.extend_from_slice(data);
+            out.push(b'\n');
+            return Ok(out);
+        }
+        Ok(self.encode()?.into_bytes())
+    }
+
     /// Serializes the command into a wire-ready line ending with `\n`.
     pub fn encode(&self) -> Result<String, ProtocolError> {
         let line = match self {
@@ -548,6 +577,10 @@ impl ClientCommand {
                 ensure_single_line(data)?;
                 format!("color {data}")
             }
+            Self::ColorCode(_) => {
+                // Raw color bytes have no UTF-8 form; the socket writer uses `encode_bytes`.
+                return Err(ProtocolError::NonUtf8Field("color"));
+            }
             Self::Say(text) => {
                 ensure_single_line(text)?;
                 format!("\"{}", escape_chat_markup(text))
@@ -589,6 +622,25 @@ impl ClientCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_code_encodes_raw_bytes_on_the_wire() {
+        // Human (96) male: the species byte is `0x83`, which is not valid UTF-8.
+        let cmd = ClientCommand::ColorCode(vec![b'w', b'#', b'$', 0x83, b'#']);
+        assert_eq!(
+            cmd.encode_bytes().unwrap(),
+            b"color w#$\x83#\n".to_vec()
+        );
+        assert!(cmd.encode().is_err());
+        assert_eq!(
+            ClientCommand::Color("w#$#".into()).encode_bytes().unwrap(),
+            b"color w#$#\n".to_vec()
+        );
+        assert!(ClientCommand::ColorCode(Vec::new()).encode_bytes().is_err());
+        assert!(ClientCommand::ColorCode(b"w#\n#".to_vec())
+            .encode_bytes()
+            .is_err());
+    }
 
     #[test]
     fn parse_dragonroar_and_ack() {
