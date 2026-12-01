@@ -922,6 +922,30 @@ fn wire_player_name(name: &str) -> String {
     name.trim().replace(' ', "|")
 }
 
+/// Formats a furre name argument for Furcadia chat commands, which separate the words of
+/// a name with `|` (`ignore Their|Name`). Collapses spaces and existing separators.
+fn command_player_name(arg: &str) -> String {
+    arg.split([' ', '|', '\t'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Normalizes `ignore <furre>` so multi-word names use the wire `|` separator.
+/// Returns `None` for anything that is not an `ignore` command with a name.
+fn normalize_ignore_command(raw: &str) -> Option<String> {
+    let (verb, rest) = raw.trim().split_once(char::is_whitespace)?;
+    if !verb.eq_ignore_ascii_case("ignore") {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() || rest.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    let name = command_player_name(rest);
+    (!name.is_empty()).then(|| format!("ignore {name}"))
+}
+
 fn dream_download_matches(expected: Option<&str>, received: &str) -> bool {
     let Some(expected) = expected else {
         return false;
@@ -8053,7 +8077,8 @@ impl FurcadiaApp {
 
     fn is_bare_furcadia_command(raw: &str) -> bool {
         let lower = raw.to_ascii_lowercase();
-        let word = lower.split_whitespace().next().unwrap_or("");
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        let word = words.first().copied().unwrap_or("");
         is_hyphenated_speech_furcadia_command(raw)
             || matches!(
                 word,
@@ -8073,7 +8098,12 @@ impl FurcadiaApp {
                     | "<"
                     | ">"
             )
-            || matches!(lower.as_str(), "ignore off" | "list ignores" | "m 1" | "m 3" | "m 7" | "m 9")
+            || matches!(
+                words.as_slice(),
+                ["list", "ignores"] | ["m", "1"] | ["m", "3"] | ["m", "7"] | ["m", "9"]
+            )
+            // `ignore <furre name>` toggles an ignore and `ignore off` clears them all.
+            || (word == "ignore" && words.len() >= 2)
     }
 }
 
@@ -8341,7 +8371,12 @@ fn classify_chat_input(
                     | "lead" | "follow" | "desc" | "chdesc" | "roll" | "m" | "jg" | "chat"
                     | "afk" | "fdl"
             ) {
-                ClientCommand::Raw(after_slash.to_owned())
+                let line = if first_lower == "ignore" {
+                    normalize_ignore_command(after_slash).unwrap_or_else(|| after_slash.to_owned())
+                } else {
+                    after_slash.to_owned()
+                };
+                ClientCommand::Raw(line)
             } else {
                 // Furcadia `/furrename message` shorthand whisper
                 open_whisper_tab_disp = Some(target.replace('|', " "));
@@ -8371,7 +8406,7 @@ fn classify_chat_input(
         if is_hyphenated_speech_furcadia_command(raw) {
             ClientCommand::Say(raw.to_owned())
         } else {
-            ClientCommand::Raw(raw.to_owned())
+            ClientCommand::Raw(normalize_ignore_command(raw).unwrap_or_else(|| raw.to_owned()))
         }
     } else if let Some(peer) = active_whisper_peer {
         ClientCommand::Whisper {
@@ -21487,6 +21522,32 @@ mod tests {
                     "expected ClientCommand::Raw for {input:?}, got {:?}",
                     other.encode()
                 ),
+            }
+        }
+
+        // `ignore <furre>` is a server command whether typed bare, inside a whisper tab,
+        // or with a leading '/'; multi-word names use the wire `|` separator.
+        for (input, expected) in [
+            ("ignore Aeryx", "ignore Aeryx"),
+            ("ignore Bentlay Karthorn", "ignore Bentlay|Karthorn"),
+            ("ignore Bentlay | Karthorn", "ignore Bentlay|Karthorn"),
+            ("ignore off", "ignore off"),
+            ("list ignores", "list ignores"),
+            ("/ignore Aeryx", "ignore Aeryx"),
+            ("/ignore Bentlay Karthorn", "ignore Bentlay|Karthorn"),
+        ] {
+            for peer in [None, Some("Bentlay Karthorn")] {
+                let (cmd, open_tab) = classify_chat_input(input, peer, true);
+                assert!(open_tab.is_none());
+                match cmd {
+                    ClientCommand::Raw(text) => {
+                        assert_eq!(text, expected, "input {input:?}, peer {peer:?}")
+                    }
+                    other => panic!(
+                        "expected ClientCommand::Raw for {input:?}, got {:?}",
+                        other.encode()
+                    ),
+                }
             }
         }
 

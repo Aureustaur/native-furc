@@ -139,9 +139,9 @@ jobs:
         with:
           overwrite_files: true
           make_latest: true
-          name: "Furcadia Native Client v3.0.2 — Patch Release"
+          name: "Furcadia Native Client v3.0.3 — Patch Release"
           body: |
-            ## Furcadia Native Client v3.0.2 — Patch Release
+            ## Furcadia Native Client v3.0.3 — Patch Release
 
             A fast, standalone native Rust client for Furcadia supporting **Linux**, **Windows**, and **macOS** — no Wine or pre-existing Furcadia installation required.
 
@@ -152,14 +152,23 @@ jobs:
             - Multi-character reorderable tabs, per-character cookie counts, Pounce friend watchlist, Saved Dreams, shared/per-device logs, and cloud folder sync (Nextcloud, Drive, Dropbox)
             - Wayland-ready Flatpak with KDE StatusNotifier tray integration, native Linux desktop, Windows installer, Fedora/RHEL/openSUSE RPM packages, and Apple Silicon macOS `.dmg` builds
 
-            ### What's New in v3.0.2
+            ### What's New in v3.0.3
+            - **`ignore` Works From Chat**: Typing `ignore <furre>` in the chat box now sends the command to the server. It was previously spoken aloud as ordinary chat, because only `ignore off` and `list ignores` were recognized as commands.
+            - **Names With Spaces**: The furre name is sent with the `|` separator the server expects (`ignore Their|Name`), whether the command is typed bare or as `/ignore`, so players whose names contain spaces can be ignored.
+            - **Works In Whisper Tabs**: Typing the command while a whisper tab is open no longer whispers it to that tab's peer, and `ignore off` and `list ignores` behave as before.
+
+            Everything from the 3.0.2, 3.0.1, and 3.0.0 releases is included below.
+
+            <details>
+            <summary><strong>What's New in v3.0.2</strong></summary>
+
             - **Exact Account Color Codes**: Character Select now decodes the byte-exact color code returned by the account list, so Humans (species 96, stored as byte `0x83`) and other high-byte species show their real species, gender, and portrait instead of a letter placeholder.
             - **Repaired Stored Codes**: Codes that a Windows-1252 → UTF-8 round trip had corrupted — a Human reported as an unavailable Digo avatar, for example — are repaired when the character list is read, and the corrected code is written back at login.
             - **Login No Longer Rewrites Appearance**: The `color` command now carries the character's raw code bytes, so signing in can no longer replace high bytes with UTF-8 replacement characters.
             - **Dynamic Avatar Downloads**: Missing Digo/`DPlayer` archives are retried against the reported server tree and then the live tree, with clearer per-URL diagnostics, and up-to-date checks no longer warn.
             - **Picker Labels**: Costume, local, and morph species are named instead of shown as raw IDs, and the **Last Appearance** description preview drops Furcadia markup.
 
-            Everything from the 3.0.1 and 3.0.0 releases is included below.
+            </details>
 
             <details>
             <summary><strong>What's New in v3.0.1</strong></summary>
@@ -214,34 +223,34 @@ jobs:
             ```
 
             #### Arch Linux / CachyOS / Manjaro / EndeavourOS
-            Download `furcadia-native-3.0.2-1-x86_64.pkg.tar.zst` from the assets below and install with:
+            Download `furcadia-native-3.0.3-1-x86_64.pkg.tar.zst` from the assets below and install with:
             ```sh
-            sudo pacman -U ./furcadia-native-3.0.2-1-x86_64.pkg.tar.zst
+            sudo pacman -U ./furcadia-native-3.0.3-1-x86_64.pkg.tar.zst
             ```
 
             #### Debian / Ubuntu / Linux Mint
-            Download `furcadia-native_3.0.2_amd64.deb` from the assets below and install with:
+            Download `furcadia-native_3.0.3_amd64.deb` from the assets below and install with:
             ```sh
-            sudo apt install ./furcadia-native_3.0.2_amd64.deb
+            sudo apt install ./furcadia-native_3.0.3_amd64.deb
             ```
             *(Or double-click the `.deb` file to open it in your graphical software installer.)*
 
             #### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (RPM)
-            Download `furcadia-native-3.0.2-1.*.x86_64.rpm` from the assets below and install with:
+            Download `furcadia-native-3.0.3-1.*.x86_64.rpm` from the assets below and install with:
             ```sh
             # Fedora / RHEL / Rocky / AlmaLinux
-            sudo dnf install ./furcadia-native-3.0.2-1*.x86_64.rpm
+            sudo dnf install ./furcadia-native-3.0.3-1*.x86_64.rpm
 
             # openSUSE
-            sudo zypper install --allow-unsigned-rpm ./furcadia-native-3.0.2-1*.x86_64.rpm
+            sudo zypper install --allow-unsigned-rpm ./furcadia-native-3.0.3-1*.x86_64.rpm
             ```
 
             #### Windows (64-bit)
-            1. Download `FurcadiaNative-Setup-3.0.2-x86_64.exe` from the assets below.
+            1. Download `FurcadiaNative-Setup-3.0.3-x86_64.exe` from the assets below.
             2. Run the installer. It installs both `furc-gui` and `furc-cli`, creates a **Furcadia Native Client** Start Menu shortcut, and registers an uninstaller in **Apps & Features**.
 
             #### macOS (Apple Silicon)
-            1. Download `FurcadiaNative-3.0.2-macos-arm64.dmg` from the assets below and open it.
+            1. Download `FurcadiaNative-3.0.3-macos-arm64.dmg` from the assets below and open it.
             2. Drag **Furcadia Native Client** to **Applications** (the CLI binary `furc-cli` is also bundled inside `Contents/MacOS/`).
             3. Because the app is ad-hoc signed without an Apple Developer notarization certificate, clear the quarantine attribute before first launch if Gatekeeper blocks it:
                ```sh
@@ -273,14 +282,14 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y build-essential dpkg-dev pkg-config libssl-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev curl bzip2 unzip
             ./packaging/debian/build-deb.sh
-            sudo apt install ./dist/furcadia-native_3.0.2_amd64.deb
+            sudo apt install ./dist/furcadia-native_3.0.3_amd64.deb
             ```
 
             #### Fedora / RHEL / openSUSE (`.rpm`)
             ```sh
             sudo dnf install -y rpm-build gcc gcc-c++ make perl-core pkgconf-pkg-config libxcb-devel libxkbcommon-devel libX11-devel mesa-libGL-devel curl bzip2 unzip
             ./packaging/rpm/build-rpm.sh
-            sudo dnf install ./dist/furcadia-native-3.0.2-1*.x86_64.rpm
+            sudo dnf install ./dist/furcadia-native-3.0.3-1*.x86_64.rpm
             ```
 
             #### Windows (Inno Setup `.exe`)
@@ -288,14 +297,14 @@ jobs:
             ```powershell
             cargo build --release --locked --bins
             & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
-            # Output: dist\FurcadiaNative-Setup-3.0.2-x86_64.exe
+            # Output: dist\FurcadiaNative-Setup-3.0.3-x86_64.exe
             ```
 
             #### macOS (`.dmg`)
             Requires Xcode Command Line Tools (`xcode-select --install`) and Rust:
             ```sh
             ./packaging/macos/build-dmg.sh
-            # Output: dist/FurcadiaNative-3.0.2-macos-$(uname -m).dmg
+            # Output: dist/FurcadiaNative-3.0.3-macos-$(uname -m).dmg
             ```
 
             #### Generic Binary Build (Any OS)
