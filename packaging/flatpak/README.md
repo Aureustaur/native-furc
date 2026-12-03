@@ -1,5 +1,7 @@
 # Flatpak
 
+> See also the [Native Furcadia Wiki](https://github.com/morganlowe/native-furcadia/wiki) and the [Flatpak Installation Guide](https://github.com/morganlowe/native-furcadia/wiki/Installation#flatpak-linux).
+
 The local Flatpak manifest builds the current working tree with the Freedesktop
 26.08 runtime. Its Rust dependencies are pinned in cargo-sources.json, so the
 build does not need network access. The app's XDG config and data remain inside

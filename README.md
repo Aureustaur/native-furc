@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="native-icon.png" alt="Furcadia Native Client icon" width="96" />
-  <h1>Furcadia Native Client</h1>
+  <img src="native-icon.png" alt="Native Furcadia icon" width="96" />
+  <h1>Native Furcadia</h1>
   <p><strong>A fast, standalone native desktop client for exploring Furcadia dreams, trading, roleplaying, and keeping up with the people you know — on Linux, Windows, and macOS, with no Wine required.</strong></p>
   <p>
     <img src="https://img.shields.io/github/v/release/morganlowe/native-furcadia?label=Version&style=flat-square" alt="Latest release" />
@@ -9,6 +9,8 @@
     <img src="https://img.shields.io/badge/Stack-Rust%20%7C%20egui-orange?style=flat-square&logo=rust&logoColor=white" alt="Built with Rust and egui" />
   </p>
   <p>
+    <a href="https://github.com/morganlowe/native-furcadia/wiki">Wiki</a>
+    ·
     <a href="https://github.com/morganlowe/native-furcadia/releases">Releases</a>
     ·
     <a href="https://github.com/morganlowe/native-furcadia/issues">Report a Bug</a>
@@ -21,7 +23,7 @@
 
 ---
 
-![Furcadia Native Client with fictional demo characters, Furcadia-formatted emotes and chat, whisper tabs, Pounce, and Saved Dreams](mockups/demo-chat-screenshot-reference-v3.png)
+![Native Furcadia with fictional demo characters, Furcadia-formatted emotes and chat, whisper tabs, Pounce, and Saved Dreams](mockups/demo-chat-screenshot-reference-v3.png)
 
 <details>
 <summary><strong>Screenshots: Settings &amp; Customization (Skins, Fonts, Colors, Alerts, Cloud Sync &amp; Cache)</strong></summary>
@@ -39,11 +41,11 @@
 
 </details>
 
-Furcadia Native Client is an independent, natively compiled Rust client for Furcadia built with `egui`. It runs **standalone out of the box** on clean Linux, Windows, and macOS installs — automatically fetching stock modern and legacy game patches, species, dynamic Digo avatars, portraits, and dreams without requiring Wine or a pre-existing installation — while still letting you import your existing Windows or Wine Furcadia files whenever you want.
+Native Furcadia is an independent, natively compiled Rust client for Furcadia built with `egui`. It runs **standalone out of the box** on clean Linux, Windows, and macOS installs — automatically fetching stock modern and legacy game patches, species, dynamic Digo avatars, portraits, and dreams without requiring Wine or a pre-existing installation — while still letting you import your existing Windows or Wine Furcadia files whenever you want.
 
 Alongside the graphical desktop client (`furc-gui`), the repository provides a script-friendly command-line client (`furc-cli`) and a reusable Rust library (`furcadia_client`) for Furcadia networking, protocol handling, and archive decoding.
 
-## Why Furcadia Native Client?
+## Why Native Furcadia?
 
 - **True native performance & long-session stability**: compiled to a small native Rust executable for Linux, Windows, and macOS with zero Wine, compatibility layers, or browser bloat — with bounded GPU/sprite caches, capped in-memory chat history, clean tab teardown, and hardened archive/decompression limits for overnight sessions.
 - **Ready on a fresh install**: connects cleanly on first launch and downloads public modern/legacy stock patches, species, dynamic avatars, portraits, and dream assets automatically.
@@ -121,8 +123,8 @@ Importing is completely optional: the client works standalone on a fresh install
 
 To sync settings and logs across multiple computers with Nextcloud, Google Drive for desktop, or Dropbox:
 
-1. Create or choose a dedicated folder inside your provider's locally synced directory (for example, `Nextcloud/Furcadia Native Sync/`).
-2. In Furcadia Native Client, open **Settings -> Logs**, select that folder, and click **Use Folder**.
+1. Create or choose a dedicated folder inside your provider's locally synced directory (for example, `Nextcloud/Native Furcadia Sync/`).
+2. In Native Furcadia, open **Settings -> Logs**, select that folder, and click **Use Folder**.
 3. Choose the same synced folder on each computer. When switching machines, let your sync provider finish syncing before launching, and restart the client after connecting if needed so it picks up the newest shared preferences.
 
 The client manages per-machine preferences as `settings-<device>.ini` at the top level and stores logs under `logs/<device>/`, combining per-device logs automatically in the log viewer. Account email, passwords, and auto-login credentials remain only in each computer's local app configuration.
@@ -134,6 +136,22 @@ The client reads `Fox5`, `FSHX`, `FSH`, and `FR01` asset archives and supports F
 - **GUI (`furc-gui`)** — the full desktop client with dream rendering, multi-alt character tabs, whisper tabs, Trade/Gift/Cookie player card menus, Pounce, log viewer, importer, and cache management.
 - **CLI (`furc-cli`)** — a terminal client for connecting, chatting, sending raw protocol commands, and watching Pounce friends from a shell or script.
 - **Rust library (`furcadia_client`)** — reusable crate covering Furcadia networking, protocol parsing/encoding, authentication, map and FOX5/FSH archive decoding, palette remapping, and world state.
+
+## Documentation (Wiki)
+
+Full guides and references live on the [Native Furcadia Wiki](https://github.com/morganlowe/native-furcadia/wiki):
+
+- [Wiki Home](https://github.com/morganlowe/native-furcadia/wiki)
+- [Installation](https://github.com/morganlowe/native-furcadia/wiki/Installation) — prebuilt packages, Flatpak, and building from source
+- [Getting Started](https://github.com/morganlowe/native-furcadia/wiki/Getting-Started) — first-run asset downloader, Character Select, and multi-alt tabs
+- [User Guide](https://github.com/morganlowe/native-furcadia/wiki/User-Guide) — dream window, chat & whispers, Cookies/Gifts/Trade, Pounce, and tray
+- [Keyboard Shortcuts & Commands](https://github.com/morganlowe/native-furcadia/wiki/Keyboard-Shortcuts-and-Commands) — hotkeys and chat/wire command routing
+- [Settings & Customization](https://github.com/morganlowe/native-furcadia/wiki/Settings-and-Customization) — skins, fonts, RGB colors, alerts, cache tools, and file paths
+- [Importing & Cloud Sync](https://github.com/morganlowe/native-furcadia/wiki/Importing-and-Cloud-Sync) — Windows/Wine importer, shared logs, and Nextcloud/Drive/Dropbox sync
+- [Command-Line Client](https://github.com/morganlowe/native-furcadia/wiki/Command-Line-Client) — `furc-cli` flags and slash commands
+- [Troubleshooting & FAQ](https://github.com/morganlowe/native-furcadia/wiki/Troubleshooting-and-FAQ) — TLS notice, portrait/cache refreshes, macOS Gatekeeper, and Linux tray
+- [Developer & Architecture Guide](https://github.com/morganlowe/native-furcadia/wiki/Developer-and-Architecture-Guide) — crate modules, formats, security bounds, tests, and packaging
+- [Android Port Roadmap](https://github.com/morganlowe/native-furcadia/wiki/Android-Port-Roadmap) — early experimental status and future plans
 
 ## Get the client
 
