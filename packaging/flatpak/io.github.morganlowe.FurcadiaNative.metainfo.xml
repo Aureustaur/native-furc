@@ -26,6 +26,7 @@
   <url type="bugtracker">https://github.com/morganlowe/native-furcadia/issues</url>
   <url type="vcs-browser">https://github.com/morganlowe/native-furcadia</url>
   <releases>
+    <release version="3.1.1" date="2026-12-05" />
     <release version="3.1.0" date="2026-12-05" />
     <release version="3.0.3" date="2026-12-01" />
     <release version="3.0.2" date="2026-11-30" />

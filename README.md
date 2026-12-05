@@ -258,6 +258,8 @@ Local configuration is stored at `~/.config/furcadia-native/config.ini` on Linux
 
 ## Project status
 
+Release 3.1.1 adds an **Ignores** section to Settings. It lists every furre you have ignored, with a **Remove** button for each and a name field to add one by hand (**Add** or Enter), reading and writing the same persisted list (`ignores=` in `config.ini`) that the player menu, the whisper-tab button, and `ignore` command use. The section also notes that ignoring is one-way: the ignored furre still sees your speech and would have to ignore you back.
+
 Release 3.1.0 adds disconnect alerts when the window is in the system tray or minimized. Unexpected server disconnects, keepalive timeouts, or connection write errors on either the active character tab or any background character tab turn on the tray attention indicator, flash the taskbar, play `offline.wav`, and send a desktop notification (`Disconnected`, naming the character and reason), while intentional manual disconnects remain silent. A new **Alert when disconnected (in tray / minimized)** option (`notify_disconnect`, enabled by default) is available in Settings.
 
 Release 3.1.0 also makes ignoring work. Furcadia keeps its ignore list in the client rather than on the server, so the right-click **Ignore / Unignore** entry, the whisper tab's **Ignore**/**Unignore** button, and `ignore <furre>` now hide that furre's chat and whispers locally — including whisper tabs, logs, and mention alerts — instead of sending a command the server discards. Names match on their alphanumeric shortname, `ignore off` and `list ignores` are handled by the client, and the list is saved in `config.ini` (`ignores=`) so it survives restarts.

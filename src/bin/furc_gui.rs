@@ -2503,6 +2503,7 @@ struct FurcadiaApp {
     /// Furre names the user has ignored. Furcadia's ignore list is client-side, so the
     /// server never hears about it and this client has to filter their lines itself.
     ignore_list: Vec<String>,
+    ignore_add_input: String,
     limit_view_range: bool,
     allow_dream_skins: bool,
     portrait_size: f32,
@@ -3149,6 +3150,7 @@ impl FurcadiaApp {
             settings_tab: 0,
             dream_bookmarks: cfg.dream_bookmarks.clone(),
             ignore_list: cfg.ignore_list.clone(),
+            ignore_add_input: String::new(),
             limit_view_range: cfg.limit_view_range,
             allow_dream_skins: cfg.allow_dream_skins,
             portrait_size: cfg.portrait_size as f32,
@@ -9989,6 +9991,58 @@ impl FurcadiaApp {
                 }
             });
             ui.separator();
+            ui.label(RichText::new("Ignores").strong().color(accent));
+            ui.label(
+                RichText::new(
+                    "Chat and whispers from these furres are hidden. This is the same list the player menu's Ignore / Unignore entry and the ignore command use.",
+                )
+                .size(11.0)
+                .color(Color32::LIGHT_GRAY),
+            );
+            ui.label(
+                RichText::new(
+                    "Ignoring is one-way: they still see your speech, and would have to ignore you back.",
+                )
+                .size(11.0)
+                .color(Color32::GRAY),
+            );
+            if self.ignore_list.is_empty() {
+                ui.label(
+                    RichText::new("No ignored furres yet.")
+                        .size(12.0)
+                        .color(Color32::GRAY),
+                );
+            } else {
+                let ignored = self.ignore_list.clone();
+                let mut remove_name: Option<String> = None;
+                for stored in &ignored {
+                    ui.horizontal(|ui| {
+                        ui.label(stored.replace('|', " "));
+                        if ui.small_button("Remove").clicked() {
+                            remove_name = Some(stored.clone());
+                        }
+                    });
+                }
+                if let Some(name) = remove_name {
+                    self.remove_ignored_name(&name);
+                }
+            }
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.ignore_add_input)
+                        .hint_text("Furre name")
+                        .desired_width(200.0),
+                );
+                let submitted = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can_add = !self.ignore_add_input.trim().is_empty();
+                let clicked = ui.add_enabled(can_add, egui::Button::new("Add")).clicked();
+                if can_add && (clicked || submitted) {
+                    let name = self.ignore_add_input.clone();
+                    self.add_ignored_name(&name);
+                    self.ignore_add_input.clear();
+                }
+            });
+            ui.separator();
             ui.label(RichText::new("Audio, Mentions & Taskbar Flash").strong().color(accent));
             if ui.checkbox(&mut self.sound_enabled, "Sound effects (.wav)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.music_enabled, "Background music").changed() { self.save_config(); }
@@ -15272,6 +15326,33 @@ Light: {} | Amb: {} | Elev: {:?}",
             );
         }
         self.save_config();
+    }
+
+    /// Adds a name from Settings, normalised the same way the menu buttons and the
+    /// `ignore` command store it.
+    fn add_ignored_name(&mut self, name: &str) {
+        let display = name_display_clean(name);
+        let display = display.trim();
+        let key = shortname_key(display);
+        if key.is_empty() || name_is_ignored(&self.ignore_list, display) {
+            return;
+        }
+        self.ignore_list
+            .push(display.replace(' ', "|").replace(',', ""));
+        self.save_config();
+    }
+
+    /// Removes a name (matched by shortname) from the persisted ignore list.
+    fn remove_ignored_name(&mut self, name: &str) {
+        let key = shortname_key(name);
+        if key.is_empty() {
+            return;
+        }
+        let before = self.ignore_list.len();
+        self.ignore_list.retain(|n| shortname_key(n) != key);
+        if self.ignore_list.len() != before {
+            self.save_config();
+        }
     }
 
     /// Applies the client-side ignore commands locally, without sending anything to the
