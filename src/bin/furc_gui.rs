@@ -946,6 +946,77 @@ fn normalize_ignore_command(raw: &str) -> Option<String> {
     (!name.is_empty()).then(|| format!("ignore {name}"))
 }
 
+/// A client-side ignore command. Furcadia keeps the ignore list in the client (the server
+/// protocol has no `ignore` command), so these are handled locally instead of on the wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LocalIgnoreCommand {
+    Toggle(String),
+    ClearAll,
+    List,
+}
+
+/// Parses `ignore <furre>`, `ignore off`, and `list ignores` (with or without a leading `/`).
+fn parse_local_ignore_command(raw: &str) -> Option<LocalIgnoreCommand> {
+    let body = raw.trim();
+    let body = body.strip_prefix('/').unwrap_or(body).trim();
+    let (verb, rest) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+    let verb = verb.trim().to_ascii_lowercase();
+    if verb == "list" && rest.trim().eq_ignore_ascii_case("ignores") {
+        return Some(LocalIgnoreCommand::List);
+    }
+    if verb != "ignore" {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    if rest.eq_ignore_ascii_case("off") {
+        return Some(LocalIgnoreCommand::ClearAll);
+    }
+    let name = command_player_name(rest);
+    (!name.is_empty()).then_some(LocalIgnoreCommand::Toggle(name))
+}
+
+/// True when `name` matches an entry in the local ignore list. Furcadia names match on
+/// their alphanumeric shortname, so `Harry Hardacre` matches `harryhardacre`.
+fn name_is_ignored(ignore_list: &[String], name: &str) -> bool {
+    let key = shortname_key(name);
+    !key.is_empty() && ignore_list.iter().any(|n| shortname_key(n) == key)
+}
+
+/// Returns the shortname of the furre who sent a chat line (`<name shortname='...'>`).
+fn chat_sender_shortname(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    let tag_at = lower.find("<name")?;
+    let attr_at = lower[tag_at..].find("shortname=")? + tag_at;
+    let value = raw.get(attr_at + "shortname=".len()..)?;
+    let quote = value.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let rest = &value[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    let short = rest[..end].trim();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
+/// True when a chat line came from an ignored furre and should not be shown, logged, or
+/// notified. Our own lines (speech echo, outgoing whispers) are never filtered.
+fn chat_line_is_ignored(ignore_list: &[String], raw: &str, plain: &str, self_name: &str) -> bool {
+    if ignore_list.is_empty()
+        || plain.starts_with("[ You whisper ")
+        || plain.starts_with("You whisper ")
+    {
+        return false;
+    }
+    let Some(sender) = chat_sender_shortname(raw) else {
+        return false;
+    };
+    let sender_key = shortname_key(&sender);
+    if sender_key.is_empty() || sender_key == shortname_key(self_name) {
+        return false;
+    }
+    name_is_ignored(ignore_list, &sender)
+}
+
 fn dream_download_matches(expected: Option<&str>, received: &str) -> bool {
     let Some(expected) = expected else {
         return false;
@@ -2118,6 +2189,7 @@ enum NetToUi {
     Connected {
         seq: u64,
         connected: bool,
+        reason: Option<String>,
     },
     Message(ServerMessage),
     DreamDownloadProgress {
@@ -2339,6 +2411,7 @@ struct FurcadiaApp {
     notify_whisper: bool,
     notify_pounce: bool,
     notify_mention: bool,
+    notify_disconnect: bool,
     notify_only_unfocused: bool,
     flash_taskbar_on_message: bool,
     flash_taskbar_on_main_chat: bool,
@@ -2427,6 +2500,9 @@ struct FurcadiaApp {
     last_dice_roll_at: Option<Instant>,
     settings_tab: usize,
     dream_bookmarks: Vec<String>,
+    /// Furre names the user has ignored. Furcadia's ignore list is client-side, so the
+    /// server never hears about it and this client has to filter their lines itself.
+    ignore_list: Vec<String>,
     limit_view_range: bool,
     allow_dream_skins: bool,
     portrait_size: f32,
@@ -2980,6 +3056,7 @@ impl FurcadiaApp {
             notify_whisper: cfg.notify_whisper,
             notify_pounce: cfg.notify_pounce,
             notify_mention: cfg.notify_mention,
+            notify_disconnect: cfg.notify_disconnect,
             notify_only_unfocused: cfg.notify_only_unfocused,
             flash_taskbar_on_message: cfg.flash_taskbar_on_message,
             flash_taskbar_on_main_chat: cfg.flash_taskbar_on_main_chat,
@@ -3071,6 +3148,7 @@ impl FurcadiaApp {
             last_dice_roll_at: None,
             settings_tab: 0,
             dream_bookmarks: cfg.dream_bookmarks.clone(),
+            ignore_list: cfg.ignore_list.clone(),
             limit_view_range: cfg.limit_view_range,
             allow_dream_skins: cfg.allow_dream_skins,
             portrait_size: cfg.portrait_size as f32,
@@ -3182,6 +3260,7 @@ impl FurcadiaApp {
             notify_whisper: self.notify_whisper,
             notify_pounce: self.notify_pounce,
             notify_mention: self.notify_mention,
+            notify_disconnect: self.notify_disconnect,
             notify_only_unfocused: self.notify_only_unfocused,
             flash_taskbar_on_message: self.flash_taskbar_on_message,
             flash_taskbar_on_main_chat: self.flash_taskbar_on_main_chat,
@@ -3206,6 +3285,7 @@ impl FurcadiaApp {
             whisper_open_tab_on_incoming: self.whisper_open_tab_on_incoming,
             whisper_emote_in_whisper: self.whisper_emote_in_whisper,
             dream_bookmarks: self.dream_bookmarks.clone(),
+            ignore_list: self.ignore_list.clone(),
             limit_view_range: self.limit_view_range,
             allow_dream_skins: self.allow_dream_skins,
             portrait_size: self.portrait_size.round().clamp(48.0, 160.0) as u16,
@@ -3633,10 +3713,12 @@ impl FurcadiaApp {
     }
 
     fn send_desktop_notification(&self, title: &str, body: &str) {
-        if self.blink_tray_on_alert && (!self.window_focused || self.hidden_in_tray) {
+        let effectively_focused =
+            self.window_focused && !self.hidden_in_tray && !self.was_minimized;
+        if self.blink_tray_on_alert && !effectively_focused {
             self.tray.set_attention(true);
         }
-        if !self.notify_enabled || (self.notify_only_unfocused && self.window_focused) {
+        if !self.notify_enabled || (self.notify_only_unfocused && effectively_focused) {
             return;
         }
         let title = title.to_owned();
@@ -3689,7 +3771,7 @@ impl FurcadiaApp {
     }
 
     fn request_taskbar_flash(&mut self) {
-        if !self.window_focused || self.hidden_in_tray {
+        if !self.window_focused || self.hidden_in_tray || self.was_minimized {
             self.pending_taskbar_flash = true;
             if self.blink_tray_on_alert {
                 self.tray.set_attention(true);
@@ -3697,8 +3779,27 @@ impl FurcadiaApp {
         }
     }
 
+    fn is_in_tray_or_minimized(&self) -> bool {
+        is_window_in_tray_or_minimized(
+            self.hidden_in_tray,
+            self.was_minimized,
+            self.is_wayland,
+            self.window_focused,
+        )
+    }
+
+    fn notify_game_disconnect(&mut self, char_name: &str, detail: &str) {
+        if !self.notify_disconnect || !self.is_in_tray_or_minimized() {
+            return;
+        }
+        let (title, body) = format_disconnect_notification(char_name, detail);
+        self.play_sound("offline.wav");
+        self.request_taskbar_flash();
+        self.send_desktop_notification(&title, &body);
+    }
+
     fn flush_taskbar_flash(&mut self, ctx: &egui::Context) {
-        if self.window_focused && !self.hidden_in_tray {
+        if self.window_focused && !self.hidden_in_tray && !self.was_minimized {
             if self.taskbar_flash_active {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                     egui::UserAttentionType::Reset,
@@ -4317,6 +4418,7 @@ impl FurcadiaApp {
             Whisper,
             Mention,
             MainChatFlashOnly,
+            Disconnect,
         }
         struct BgPortraitDownload {
             portrait_id: u32,
@@ -4333,13 +4435,33 @@ impl FurcadiaApp {
         for sess in &mut self.bg_sessions {
             while let Ok(ev) = sess.from_net.try_recv() {
                 match ev {
-                    NetToUi::Connected { connected, .. } => {
+                    NetToUi::Connected {
+                        connected,
+                        reason,
+                        ..
+                    } => {
+                        let was_connected = sess.is_connected;
                         sess.is_connected = connected;
                         sess.status_text = if connected {
                             "Connected".to_owned()
                         } else {
-                            "Disconnected".to_owned()
+                            reason.clone().unwrap_or_else(|| "Disconnected".to_owned())
                         };
+                        if !connected && was_connected {
+                            if let Some(detail) = reason {
+                                push_bounded_chat_line(
+                                    &mut sess.chat_log,
+                                    parse_chat_line(
+                                        "<font color='warning'>Disconnected from server.</font>",
+                                    ),
+                                );
+                                events_for_notify.push((
+                                    sess.char_name.clone(),
+                                    detail,
+                                    BgNotifyKind::Disconnect,
+                                ));
+                            }
+                        }
                     }
                     NetToUi::ConnectFailed { error, .. } => {
                         sess.is_connected = false;
@@ -4579,6 +4701,9 @@ impl FurcadiaApp {
                     if self.flash_taskbar_on_main_chat {
                         self.request_taskbar_flash();
                     }
+                }
+                BgNotifyKind::Disconnect => {
+                    self.notify_game_disconnect(&title, &body);
                 }
             }
         }
@@ -7215,8 +7340,13 @@ impl FurcadiaApp {
                         self.push_system_line("error", &error);
                     }
                 }
-                NetToUi::Connected { seq, connected } => {
+                NetToUi::Connected {
+                    seq,
+                    connected,
+                    reason,
+                } => {
                     if seq == self.connect_seq {
+                        let was_connected = self.is_connected;
                         self.is_connected = connected;
                         self.reconnecting = false;
                         if self.chat_pinned_to_bottom {
@@ -7234,6 +7364,12 @@ impl FurcadiaApp {
                                     Some("Disconnected by server.".to_owned());
                             } else if self.screen == AppScreen::InGame {
                                 self.push_system_line("warning", "Disconnected from server.");
+                            }
+                            if was_connected {
+                                if let Some(detail) = reason {
+                                    let char_name = self.active_character_name();
+                                    self.notify_game_disconnect(&char_name, &detail);
+                                }
                             }
                         }
                     }
@@ -7580,6 +7716,15 @@ impl FurcadiaApp {
         match msg {
             ServerMessage::Text(t) => {
                 let line = rewrite_pounce_add_message(parse_chat_line(&t));
+                let plain = line.to_plain_text();
+                if chat_line_is_ignored(
+                    &self.ignore_list,
+                    &t,
+                    &plain,
+                    &self.active_character_name(),
+                ) {
+                    return;
+                }
                 for span in &line.spans {
                     if let furcadia_client::ChatSpan::Image { src, .. } = span {
                         let url = src.trim();
@@ -7594,7 +7739,6 @@ impl FurcadiaApp {
                         }
                     }
                 }
-                let plain = line.to_plain_text();
                 let (collected, total) = parse_cookie_counts(&plain);
                 if collected.is_some() {
                     self.cookies_collected = collected;
@@ -8034,6 +8178,11 @@ impl FurcadiaApp {
         self.spell_dirty_at = None;
         self.chat_pinned_to_bottom = true;
         self.chat_scroll_to_bottom = true;
+
+        // `ignore <furre>`, `ignore off`, and `list ignores` are handled by the client itself.
+        if self.handle_ignore_command(&raw) {
+            return;
+        }
 
         let (cmd, open_whisper_tab_disp) = classify_chat_input(
             &raw,
@@ -9854,6 +10003,7 @@ impl FurcadiaApp {
             }
             if ui.checkbox(&mut self.notify_whisper, "Alert on incoming whispers").changed() { self.save_config(); }
             if ui.checkbox(&mut self.notify_pounce, "Alert when Pounce friend comes online").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_disconnect, "Alert when disconnected (in tray / minimized)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.notify_mention, "Watch Main Chat for mentions (all characters)").changed() { self.save_config(); }
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
@@ -13198,6 +13348,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
 
     fn render_whisper_pounce_toolbar(&mut self, ui: &mut egui::Ui, peer: &str) {
         let wire = wire_player_name(peer);
+        let peer_ignored = name_is_ignored(&self.ignore_list, peer);
         let watched = self
             .pounce
             .entries()
@@ -13236,8 +13387,12 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                 }
                 self.focus_chat_input = true;
             }
-            if ui.small_button("Ignore").on_hover_text(format!("Ignore / Unignore {peer}")).clicked() {
-                self.send_raw_cmd(&format!("ignore {wire}"));
+            if ui
+                .small_button(if peer_ignored { "Unignore" } else { "Ignore" })
+                .on_hover_text(format!("Ignore / Unignore {peer}"))
+                .clicked()
+            {
+                self.toggle_ignore(peer);
                 self.focus_chat_input = true;
             }
             if ui.small_button("History").on_hover_text(format!("View whisper logs with {peer}")).clicked() {
@@ -15090,6 +15245,79 @@ Light: {} | Amb: {} | Elev: {:?}",
         }
     }
 
+    fn toggle_ignore(&mut self, name: &str) {
+        let display = name_display_clean(name);
+        let display = display.trim();
+        let key = shortname_key(display);
+        if key.is_empty() {
+            return;
+        }
+        if let Some(pos) = self
+            .ignore_list
+            .iter()
+            .position(|n| shortname_key(n) == key)
+        {
+            let removed = self.ignore_list.remove(pos);
+            self.push_system_line(
+                "success",
+                &format!("No longer ignoring {}.", removed.replace('|', " ")),
+            );
+        } else {
+            let stored = display.replace(' ', "|").replace(',', "");
+            let shown = stored.replace('|', " ");
+            self.ignore_list.push(stored);
+            self.push_system_line(
+                "warning",
+                &format!("Now ignoring {shown}. Their chat and whispers are hidden."),
+            );
+        }
+        self.save_config();
+    }
+
+    /// Applies the client-side ignore commands locally, without sending anything to the
+    /// server. Returns `true` when `raw` was an ignore command and was handled here.
+    fn handle_ignore_command(&mut self, raw: &str) -> bool {
+        let Some(command) = parse_local_ignore_command(raw) else {
+            return false;
+        };
+        match command {
+            LocalIgnoreCommand::Toggle(name) => self.toggle_ignore(&name),
+            LocalIgnoreCommand::ClearAll => {
+                let count = self.ignore_list.len();
+                self.ignore_list.clear();
+                if count == 0 {
+                    self.push_system_line("success", "Ignore list is already empty.");
+                } else {
+                    self.save_config();
+                    self.push_system_line(
+                        "success",
+                        &format!(
+                            "Cleared {count} ignored furre{}.",
+                            if count == 1 { "" } else { "s" }
+                        ),
+                    );
+                }
+            }
+            LocalIgnoreCommand::List => {
+                if self.ignore_list.is_empty() {
+                    self.push_system_line("success", "Ignore list is empty.");
+                } else {
+                    let names = self
+                        .ignore_list
+                        .iter()
+                        .map(|n| n.replace('|', " "))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.push_system_line(
+                        "success",
+                        &format!("Ignored ({}): {names}", self.ignore_list.len()),
+                    );
+                }
+            }
+        }
+        true
+    }
+
     fn execute_player_action(
         &mut self,
         display_name: &str,
@@ -15111,7 +15339,7 @@ Light: {} | Amb: {} | Elev: {:?}",
             PlayerMenuAction::Lead => self.send_raw_cmd(&format!("lead {short_name}")),
             PlayerMenuAction::Cuddle => self.send_raw_cmd(&format!("cuddle {short_name}")),
             PlayerMenuAction::TogglePounce => self.toggle_pounce_watch(display_name, short_name),
-            PlayerMenuAction::ToggleIgnore => self.send_raw_cmd(&format!("ignore {short_name}")),
+            PlayerMenuAction::ToggleIgnore => self.toggle_ignore(display_name),
             PlayerMenuAction::ShareEdit => self.send_raw_cmd(&format!("share {short_name}")),
             PlayerMenuAction::UnshareEdit => self.send_raw_cmd(&format!("unshare {short_name}")),
             PlayerMenuAction::Raw(cmd) => {
@@ -15177,7 +15405,7 @@ Light: {} | Amb: {} | Elev: {:?}",
             }
             ChatClickAction::SendCommand(cmd) => {
                 let trimmed = cmd.trim();
-                if !trimmed.is_empty() {
+                if !trimmed.is_empty() && !self.handle_ignore_command(trimmed) {
                     self.send_raw_cmd(trimmed);
                 }
             }
@@ -19006,13 +19234,13 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                     if let Some(cl) = client.as_mut() {
                         if let Err(err) = cl.send_command(&c) {
                             client = None;
+                            let reason = format!("Connection lost while sending command: {err}");
                             let _ = tx.send(NetToUi::Connected {
                                 seq: active_seq,
                                 connected: false,
+                                reason: Some(reason.clone()),
                             });
-                            let _ = tx.send(NetToUi::Status(format!(
-                                "Connection lost while sending command: {err}"
-                            )));
+                            let _ = tx.send(NetToUi::Status(reason));
                             ctx.request_repaint();
                         }
                     }
@@ -19669,6 +19897,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                     let _ = tx.send(NetToUi::Connected {
                         seq: active_seq,
                         connected: false,
+                        reason: None,
                     });
                     let _ = tx.send(NetToUi::Status("Disconnected".into()));
                     ctx.request_repaint();
@@ -19696,6 +19925,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                                 let _ = tx.send(NetToUi::Connected {
                                     seq: active_seq,
                                     connected: true,
+                                    reason: None,
                                 });
                                 let _ = tx.send(NetToUi::Status("Connected".into()));
                             }
@@ -19741,8 +19971,13 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                         if let Some(sent) = heartbeat_sent {
                             if sent.elapsed() >= Duration::from_secs(12) {
                                 client = None;
-                                let _ = tx.send(NetToUi::Connected { seq: active_seq, connected: false });
-                                let _ = tx.send(NetToUi::Status("Connection lost (server stopped responding to keepalive).".into()));
+                                let reason = "Connection lost (server stopped responding to keepalive).";
+                                let _ = tx.send(NetToUi::Connected {
+                                    seq: active_seq,
+                                    connected: false,
+                                    reason: Some(reason.to_owned()),
+                                });
+                                let _ = tx.send(NetToUi::Status(reason.into()));
                                 ctx.request_repaint();
                             }
                         } else if last_server_activity.elapsed() >= Duration::from_secs(30) {
@@ -19750,9 +19985,14 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                                 cl.send_command(&ClientCommand::Raw("time".into())).is_ok()
                             });
                             if !probe_sent {
-                                    client = None;
-                                    let _ = tx.send(NetToUi::Connected { seq: active_seq, connected: false });
-                                    let _ = tx.send(NetToUi::Status("Connection lost while checking server response.".into()));
+                                client = None;
+                                let reason = "Connection lost while checking server response.";
+                                let _ = tx.send(NetToUi::Connected {
+                                    seq: active_seq,
+                                    connected: false,
+                                    reason: Some(reason.to_owned()),
+                                });
+                                let _ = tx.send(NetToUi::Status(reason.into()));
                             } else {
                                 heartbeat_sent = Some(Instant::now());
                             }
@@ -19797,6 +20037,7 @@ fn network_worker(rx: Receiver<UiToNet>, tx: Sender<NetToUi>, ctx: egui::Context
                         let _ = tx.send(NetToUi::Connected {
                             seq: active_seq,
                             connected: false,
+                            reason: Some("Disconnected by server.".to_owned()),
                         });
                         let _ = tx.send(NetToUi::Status("Disconnected by server".into()));
                     }
@@ -20506,6 +20747,31 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(FurcadiaApp::new(cc)))),
     )
+}
+
+fn is_window_in_tray_or_minimized(
+    hidden_in_tray: bool,
+    is_minimized: bool,
+    is_wayland: bool,
+    window_focused: bool,
+) -> bool {
+    hidden_in_tray || is_minimized || (is_wayland && !window_focused)
+}
+
+fn format_disconnect_notification(char_name: &str, detail: &str) -> (String, String) {
+    let clean_detail = detail.trim();
+    let detail_text = if clean_detail.is_empty() {
+        "Disconnected from server."
+    } else {
+        clean_detail
+    };
+    let clean_char = char_name.trim();
+    let body = if !clean_char.is_empty() && !clean_char.eq_ignore_ascii_case("Unknown") {
+        format!("{clean_char}: {detail_text}")
+    } else {
+        detail_text.to_owned()
+    };
+    ("Disconnected".to_owned(), body)
 }
 
 fn ordered_character_tab_names(
@@ -22090,5 +22356,118 @@ mod tests {
             "Black fur\nand a silver tail\nplain & simple"
         );
         assert_eq!(desc_preview_text(""), "");
+    }
+
+    #[test]
+    fn window_tray_or_minimized_detection_matches_platform_state() {
+        // Hidden in tray always counts regardless of focus/minimized/wayland.
+        assert!(is_window_in_tray_or_minimized(true, false, false, true));
+        assert!(is_window_in_tray_or_minimized(true, false, true, true));
+
+        // Taskbar-minimized counts even when not hidden in tray.
+        assert!(is_window_in_tray_or_minimized(false, true, false, false));
+        assert!(is_window_in_tray_or_minimized(false, true, false, true));
+
+        // Visible and merely unfocused on X11/Windows/macOS does not count as tray/minimized.
+        assert!(!is_window_in_tray_or_minimized(false, false, false, false));
+        assert!(!is_window_in_tray_or_minimized(false, false, false, true));
+
+        // Pure Wayland cannot report minimized/tray state, so unfocused acts as minimized/backgrounded.
+        assert!(is_window_in_tray_or_minimized(false, false, true, false));
+        assert!(!is_window_in_tray_or_minimized(false, false, true, true));
+    }
+
+    #[test]
+    fn format_disconnect_notification_handles_character_and_detail() {
+        assert_eq!(
+            format_disconnect_notification("Aureus", "Disconnected by server."),
+            (
+                "Disconnected".to_owned(),
+                "Aureus: Disconnected by server.".to_owned()
+            )
+        );
+        assert_eq!(
+            format_disconnect_notification("Unknown", "Connection lost."),
+            ("Disconnected".to_owned(), "Connection lost.".to_owned())
+        );
+        assert_eq!(
+            format_disconnect_notification("  ", "  "),
+            (
+                "Disconnected".to_owned(),
+                "Disconnected from server.".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn local_ignore_commands_parse_typed_forms() {
+        assert_eq!(
+            parse_local_ignore_command("ignore Aeryx"),
+            Some(LocalIgnoreCommand::Toggle("Aeryx".to_owned()))
+        );
+        assert_eq!(
+            parse_local_ignore_command("/ignore Bentlay Karthorn"),
+            Some(LocalIgnoreCommand::Toggle("Bentlay|Karthorn".to_owned()))
+        );
+        assert_eq!(
+            parse_local_ignore_command("IGNORE off"),
+            Some(LocalIgnoreCommand::ClearAll)
+        );
+        assert_eq!(
+            parse_local_ignore_command("list ignores"),
+            Some(LocalIgnoreCommand::List)
+        );
+        assert_eq!(parse_local_ignore_command("ignore"), None);
+        assert_eq!(parse_local_ignore_command("ignore off"), Some(LocalIgnoreCommand::ClearAll));
+        assert_eq!(parse_local_ignore_command("ignored Aeryx"), None);
+        assert_eq!(parse_local_ignore_command("hello there"), None);
+    }
+
+    #[test]
+    fn chat_sender_shortname_reads_first_name_tag() {
+        assert_eq!(
+            chat_sender_shortname(
+                "<font color='myspeech'><name shortname='aureus'>Aureus</name> says, 'hi'</font>"
+            ),
+            Some("aureus".to_owned())
+        );
+        assert_eq!(
+            chat_sender_shortname(
+                "<font color='whisper'>[ <name shortname='harryhardacre'>Harry|Hardacre</name> whispers, \"hi\" to you. ]</font>"
+            ),
+            Some("harryhardacre".to_owned())
+        );
+        assert_eq!(
+            chat_sender_shortname("<font color='success'>Saved.</font>"),
+            None
+        );
+        assert_eq!(chat_sender_shortname("<name>Nameless</name>"), None);
+    }
+
+    #[test]
+    fn ignored_senders_are_filtered_but_own_lines_are_not() {
+        let ignore = vec!["Harry|Hardacre".to_owned()];
+
+        let incoming_whisper = "<font color='whisper'>[ <name shortname='harryhardacre'>Harry|Hardacre</name> whispers, \"hi\" to you. ]</font>";
+        let plain = parse_chat_line(incoming_whisper).to_plain_text();
+        assert!(chat_line_is_ignored(&ignore, incoming_whisper, &plain, "Aureus"));
+
+        let main_chat = "<font color='myspeech'><name shortname='harryhardacre'>Harry|Hardacre</name> says, 'hi'</font>";
+        let plain = parse_chat_line(main_chat).to_plain_text();
+        assert!(chat_line_is_ignored(&ignore, main_chat, &plain, "Aureus"));
+
+        let outgoing_whisper = "<font color='whisper'>[ You whisper \"hi\" to <name shortname='harryhardacre'>Harry|Hardacre</name>. ]</font>";
+        let plain = parse_chat_line(outgoing_whisper).to_plain_text();
+        assert!(!chat_line_is_ignored(&ignore, outgoing_whisper, &plain, "Aureus"));
+
+        let own_line = "<font color='myspeech'><name shortname='aureus'>Aureus</name> says, 'hi'</font>";
+        let plain = parse_chat_line(own_line).to_plain_text();
+        assert!(!chat_line_is_ignored(&ignore, own_line, &plain, "Aureus"));
+
+        let other_sender = "<font color='myspeech'><name shortname='bob'>Bob</name> says, 'hi'</font>";
+        let plain = parse_chat_line(other_sender).to_plain_text();
+        assert!(!chat_line_is_ignored(&ignore, other_sender, &plain, "Aureus"));
+
+        assert!(!chat_line_is_ignored(&[], main_chat, &plain, "Aureus"));
     }
 }

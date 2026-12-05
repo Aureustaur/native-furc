@@ -38,6 +38,7 @@ pub struct ClientConfig {
     pub notify_whisper: bool,
     pub notify_pounce: bool,
     pub notify_mention: bool,
+    pub notify_disconnect: bool,
     pub notify_only_unfocused: bool,
     pub flash_taskbar_on_message: bool,
     pub flash_taskbar_on_main_chat: bool,
@@ -85,6 +86,9 @@ pub struct ClientConfig {
     pub whisper_open_tab_on_incoming: bool,
     pub whisper_emote_in_whisper: bool,
     pub dream_bookmarks: Vec<String>,
+    /// Locally ignored furre names. Furcadia keeps the ignore list in the client, so it is
+    /// stored with the user's settings instead of on the server.
+    pub ignore_list: Vec<String>,
     pub limit_view_range: bool,
     pub allow_dream_skins: bool,
     pub portrait_size: u16,
@@ -128,6 +132,7 @@ impl Default for ClientConfig {
             notify_whisper: true,
             notify_pounce: true,
             notify_mention: true,
+            notify_disconnect: true,
             notify_only_unfocused: true,
             flash_taskbar_on_message: true,
             flash_taskbar_on_main_chat: false,
@@ -174,6 +179,7 @@ impl Default for ClientConfig {
             whisper_open_tab_on_incoming: true,
             whisper_emote_in_whisper: true,
             dream_bookmarks: Vec::new(),
+            ignore_list: Vec::new(),
             limit_view_range: true,
             allow_dream_skins: true,
             portrait_size: 64,
@@ -330,6 +336,7 @@ impl ClientConfig {
         self.notify_whisper = shared.notify_whisper;
         self.notify_pounce = shared.notify_pounce;
         self.notify_mention = shared.notify_mention;
+        self.notify_disconnect = shared.notify_disconnect;
         self.notify_only_unfocused = shared.notify_only_unfocused;
         self.flash_taskbar_on_message = shared.flash_taskbar_on_message;
         self.flash_taskbar_on_main_chat = shared.flash_taskbar_on_main_chat;
@@ -379,6 +386,7 @@ impl ClientConfig {
         self.whisper_open_tab_on_incoming = shared.whisper_open_tab_on_incoming;
         self.whisper_emote_in_whisper = shared.whisper_emote_in_whisper;
         self.dream_bookmarks = shared.dream_bookmarks.clone();
+        self.ignore_list = shared.ignore_list.clone();
         self.limit_view_range = shared.limit_view_range;
         self.allow_dream_skins = shared.allow_dream_skins;
         self.portrait_size = shared.portrait_size;
@@ -475,6 +483,7 @@ impl ClientConfig {
                     "notify_whisper" => cfg.notify_whisper = v.trim() != "false",
                     "notify_pounce" => cfg.notify_pounce = v.trim() != "false",
                     "notify_mention" => cfg.notify_mention = v.trim() != "false",
+                    "notify_disconnect" => cfg.notify_disconnect = v.trim() != "false",
                     "notify_only_unfocused" => cfg.notify_only_unfocused = v.trim() != "false",
                     "flash_taskbar_on_message" => cfg.flash_taskbar_on_message = v.trim() != "false",
                     "flash_taskbar_on_main_chat" => cfg.flash_taskbar_on_main_chat = v.trim() == "true",
@@ -611,6 +620,14 @@ impl ClientConfig {
                             .map(ToOwned::to_owned)
                             .collect();
                     }
+                    "ignores" => {
+                        cfg.ignore_list = v
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToOwned::to_owned)
+                            .collect();
+                    }
                     "limit_view_range" => cfg.limit_view_range = v.trim() != "false",
                     "allow_dream_skins" => cfg.allow_dream_skins = v.trim() != "false",
                     "portrait_size" => {
@@ -730,7 +747,7 @@ impl ClientConfig {
             .collect::<Vec<_>>()
             .join(",");
         let mut serialized = format!(
-            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\ncharacter_species={}\n",
+            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_disconnect={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nignores={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\ncharacter_species={}\n",
             self.remember_email,
             self.remember_password,
             self.auto_login,
@@ -746,6 +763,7 @@ impl ClientConfig {
             self.notify_whisper,
             self.notify_pounce,
             self.notify_mention,
+            self.notify_disconnect,
             self.notify_only_unfocused,
             self.flash_taskbar_on_message,
             self.flash_taskbar_on_main_chat,
@@ -791,6 +809,7 @@ impl ClientConfig {
             self.whisper_open_tab_on_incoming,
             self.whisper_emote_in_whisper,
             self.dream_bookmarks.join(","),
+            self.ignore_list.join(","),
             self.limit_view_range,
             self.allow_dream_skins,
             self.portrait_size,
@@ -834,6 +853,12 @@ mod tests {
     }
 
     #[test]
+    fn notify_disconnect_defaults_to_enabled() {
+        assert!(ClientConfig::default().notify_disconnect);
+        assert!(ClientConfig::parse("character=Amala\n").notify_disconnect);
+    }
+
+    #[test]
     fn config_roundtrip() {
         let cfg = ClientConfig {
             email: "user@example.com".into(),
@@ -851,6 +876,7 @@ mod tests {
             notify_whisper: true,
             notify_pounce: false,
             notify_mention: true,
+            notify_disconnect: false,
             notify_only_unfocused: false,
             flash_taskbar_on_message: false,
             flash_taskbar_on_main_chat: true,
@@ -900,6 +926,7 @@ mod tests {
             whisper_open_tab_on_incoming: false,
             whisper_emote_in_whisper: true,
             dream_bookmarks: vec!["furc://pmfurn".into()],
+            ignore_list: vec!["Harry|Hardacre".into(), "Bob".into()],
             limit_view_range: false,
             allow_dream_skins: false,
             portrait_size: 96,
