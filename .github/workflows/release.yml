@@ -120,6 +120,7 @@ jobs:
         with:
           manifest-path: packaging/flatpak/io.github.morganlowe.FurcadiaNative.yml
           bundle: FurcadiaNative.flatpak
+          cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v4
         with:
