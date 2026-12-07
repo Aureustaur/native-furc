@@ -231,6 +231,12 @@ pub fn local_now_ymd_hms() -> (i32, u32, u32, u32, u32, u32) {
     system_time_to_ymd_hms(SystemTime::now())
 }
 
+/// Returns the current local time as 24-hour `HH:MM` (used for optional whisper timestamps).
+pub fn local_time_hhmm() -> String {
+    let (_, _, _, hour, minute, _) = system_time_to_ymd_hms(SystemTime::now());
+    format!("{hour:02}:{minute:02}")
+}
+
 fn append_line_to(path: &Path, line: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

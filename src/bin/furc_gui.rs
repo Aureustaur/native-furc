@@ -658,10 +658,35 @@ fn parse_github_release_json(json: &str) -> Option<UpdateReleaseInfo> {
     })
 }
 
+/// A live whisper-tab line plus the local time it arrived, for optional timestamps.
+struct WhisperLine {
+    line: ChatLine,
+    time: String,
+}
+
+impl WhisperLine {
+    /// Returns the 24-hour `HH:MM` timestamp when timestamps are enabled.
+    fn timestamp(&self, enabled: bool) -> Option<&str> {
+        (enabled && !self.time.is_empty()).then_some(self.time.as_str())
+    }
+}
+
+/// Appends a whisper line, stamping it with the local arrival time and keeping the log bounded.
+fn push_bounded_whisper_line(log: &mut Vec<WhisperLine>, line: ChatLine) {
+    log.push(WhisperLine {
+        line,
+        time: furcadia_client::logs::local_time_hhmm(),
+    });
+    if log.len() > MAX_CHAT_LINES {
+        let excess = log.len() - MAX_CHAT_LINES;
+        log.drain(..excess);
+    }
+}
+
 struct WhisperSession {
     peer: String,
     history_lines: Vec<String>,
-    lines: Vec<ChatLine>,
+    lines: Vec<WhisperLine>,
     input: String,
     unread: usize,
     detached: bool,
@@ -723,6 +748,7 @@ fn render_whisper_history_lines(
                 render_chat_line(
                     ui,
                     &formatted,
+                    None,
                     action_out,
                     smileys,
                     desctags,
@@ -2413,6 +2439,16 @@ struct FurcadiaApp {
     notify_mention: bool,
     notify_disconnect: bool,
     notify_only_unfocused: bool,
+    /// Popup surface for alerts: `System`, `InApp`, or `Both`.
+    notify_popup_style: String,
+    /// Desktop popup urgency hint: `Low`, `Normal`, or `Critical`.
+    notify_urgency: String,
+    /// Requested popup lifetime in seconds; `0` keeps the desktop default.
+    notify_timeout_secs: u16,
+    /// In-app popup banners currently on screen.
+    notify_toasts: Vec<NotifyToast>,
+    /// Outcome of the last "Send test popup" click, shown beside the button.
+    notify_test_result: Option<String>,
     flash_taskbar_on_message: bool,
     flash_taskbar_on_main_chat: bool,
     blink_tray_on_alert: bool,
@@ -2496,6 +2532,8 @@ struct FurcadiaApp {
     pending_whisper_echoes: Vec<(String, String, Instant)>,
     saved_character: String,
     whisper_open_tab_on_incoming: bool,
+    /// Show a 24-hour `HH:MM` arrival timestamp on live whisper-tab lines.
+    whisper_timestamps: bool,
     whisper_emote_in_whisper: bool,
     last_dice_roll_at: Option<Instant>,
     settings_tab: usize,
@@ -3059,6 +3097,11 @@ impl FurcadiaApp {
             notify_mention: cfg.notify_mention,
             notify_disconnect: cfg.notify_disconnect,
             notify_only_unfocused: cfg.notify_only_unfocused,
+            notify_popup_style: cfg.notify_popup_style.clone(),
+            notify_urgency: cfg.notify_urgency.clone(),
+            notify_timeout_secs: cfg.notify_timeout_secs,
+            notify_toasts: Vec::new(),
+            notify_test_result: None,
             flash_taskbar_on_message: cfg.flash_taskbar_on_message,
             flash_taskbar_on_main_chat: cfg.flash_taskbar_on_main_chat,
             blink_tray_on_alert: cfg.blink_tray_on_alert,
@@ -3145,6 +3188,7 @@ impl FurcadiaApp {
             pending_whisper_echoes: Vec::new(),
             saved_character: cfg.character.clone(),
             whisper_open_tab_on_incoming: cfg.whisper_open_tab_on_incoming,
+            whisper_timestamps: cfg.whisper_timestamps,
             whisper_emote_in_whisper: cfg.whisper_emote_in_whisper,
             last_dice_roll_at: None,
             settings_tab: 0,
@@ -3264,6 +3308,9 @@ impl FurcadiaApp {
             notify_mention: self.notify_mention,
             notify_disconnect: self.notify_disconnect,
             notify_only_unfocused: self.notify_only_unfocused,
+            notify_popup_style: self.notify_popup_style.clone(),
+            notify_urgency: self.notify_urgency.clone(),
+            notify_timeout_secs: self.notify_timeout_secs,
             flash_taskbar_on_message: self.flash_taskbar_on_message,
             flash_taskbar_on_main_chat: self.flash_taskbar_on_main_chat,
             blink_tray_on_alert: self.blink_tray_on_alert,
@@ -3285,6 +3332,7 @@ impl FurcadiaApp {
             pounce_show_offline: self.pounce_show_offline,
             show_debug_packets: self.show_debug_packets,
             whisper_open_tab_on_incoming: self.whisper_open_tab_on_incoming,
+            whisper_timestamps: self.whisper_timestamps,
             whisper_emote_in_whisper: self.whisper_emote_in_whisper,
             dream_bookmarks: self.dream_bookmarks.clone(),
             ignore_list: self.ignore_list.clone(),
@@ -3714,7 +3762,7 @@ impl FurcadiaApp {
         }
     }
 
-    fn send_desktop_notification(&self, title: &str, body: &str) {
+    fn send_desktop_notification(&mut self, title: &str, body: &str) {
         let effectively_focused =
             self.window_focused && !self.hidden_in_tray && !self.was_minimized;
         if self.blink_tray_on_alert && !effectively_focused {
@@ -3723,53 +3771,119 @@ impl FurcadiaApp {
         if !self.notify_enabled || (self.notify_only_unfocused && effectively_focused) {
             return;
         }
-        let title = title.to_owned();
-        let body = body.to_owned();
+        let style = self.notify_popup_style.clone();
+        if matches!(style.as_str(), "InApp" | "Both") {
+            self.push_notify_toast(title, body);
+        }
+        if !matches!(style.as_str(), "System" | "Both") {
+            return;
+        }
+        let (title, body) = (title.to_owned(), body.to_owned());
+        let urgency = furcadia_client::notify::NotifyUrgency::parse(&self.notify_urgency);
+        let timeout_ms = notify_timeout_millis(self.notify_timeout_secs);
         thread::spawn(move || {
-            #[cfg(target_os = "windows")]
-            {
-                let esc = |s: &str| s.replace('\'', "''");
-                let script = format!(
-                    "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
-                     $n = New-Object System.Windows.Forms.NotifyIcon; \
-                     $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; \
-                     $n.ShowBalloonTip(5000, '{}', '{}', [System.Windows.Forms.ToolTipIcon]::None); \
-                     Start-Sleep -Seconds 6; $n.Dispose()",
-                    esc(&title),
-                    esc(&body)
-                );
-                let _ = furcadia_client::sys::command("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
-            }
-            #[cfg(target_os = "macos")]
-            let _ = std::process::Command::new("osascript")
-                .args([
-                    "-e",
-                    "on run argv",
-                    "-e",
-                    "display notification (item 2 of argv) with title (item 1 of argv)",
-                    "-e",
-                    "end run",
-                    "--",
-                    &title,
-                    &body,
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            let _ = std::process::Command::new("notify-send")
-                .args(["-a", "Furcadia", &title, &body])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            let _ = furcadia_client::notify::show(&title, &body, urgency, timeout_ms);
         });
+    }
+
+    /// Queues an in-app popup banner; `render_notify_toasts` draws and expires it.
+    fn push_notify_toast(&mut self, title: &str, body: &str) {
+        const MAX_TOASTS: usize = 3;
+        let secs = if self.notify_timeout_secs == 0 {
+            6
+        } else {
+            u64::from(self.notify_timeout_secs).clamp(3, 60)
+        };
+        let body: String = if body.chars().count() > 220 {
+            body.chars().take(220).collect::<String>() + "..."
+        } else {
+            body.to_owned()
+        };
+        self.notify_toasts.push(NotifyToast {
+            title: title.to_owned(),
+            body,
+            expires: Instant::now() + Duration::from_secs(secs),
+        });
+        while self.notify_toasts.len() > MAX_TOASTS {
+            self.notify_toasts.remove(0);
+        }
+    }
+
+    /// Delivers a popup through the configured surfaces, ignoring the enable and
+    /// only-when-unfocused gates so the settings button always demonstrates the setup.
+    fn send_test_notification(&mut self) {
+        let mut surfaces: Vec<String> = Vec::new();
+        let style = self.notify_popup_style.clone();
+        if matches!(style.as_str(), "InApp" | "Both") {
+            self.push_notify_toast(
+                "Test notification",
+                "In-app popup banners are configured correctly.",
+            );
+            surfaces.push("in-app banner shown".to_owned());
+        }
+        if matches!(style.as_str(), "System" | "Both") {
+            let result = furcadia_client::notify::show(
+                "Furcadia Native Client",
+                "Desktop notification popups are working.",
+                furcadia_client::notify::NotifyUrgency::parse(&self.notify_urgency),
+                notify_timeout_millis(self.notify_timeout_secs),
+            );
+            surfaces.push(match result {
+                Ok(()) => "desktop popup sent".to_owned(),
+                Err(err) => format!("desktop popup failed: {err}"),
+            });
+        }
+        if !self.notify_enabled {
+            surfaces.push("popups are switched off (master switch unchecked)".to_owned());
+        }
+        if surfaces.is_empty() {
+            surfaces.push("no popup surface selected".to_owned());
+        }
+        self.notify_test_result = Some(surfaces.join("; "));
+    }
+
+    /// Draws and expires the in-app popup banners stacked in the top-right corner.
+    fn render_notify_toasts(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        self.notify_toasts.retain(|toast| toast.expires > now);
+        if self.notify_toasts.is_empty() {
+            return;
+        }
+        let mut dismissed: Option<usize> = None;
+        egui::Area::new(egui::Id::new("furc_notify_toasts"))
+            .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-14.0, 14.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.set_max_width(360.0);
+                for (idx, toast) in self.notify_toasts.iter().enumerate() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(320.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&toast.title).strong());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("\u{2715}").clicked() {
+                                        dismissed = Some(idx);
+                                    }
+                                },
+                            );
+                        });
+                        ui.label(
+                            RichText::new(&toast.body)
+                                .size(12.0)
+                                .color(Color32::LIGHT_GRAY),
+                        );
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+        if let Some(idx) = dismissed {
+            if idx < self.notify_toasts.len() {
+                self.notify_toasts.remove(idx);
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
     }
 
     fn request_taskbar_flash(&mut self) {
@@ -4498,7 +4612,7 @@ impl FurcadiaApp {
                                 .find(|w| w.peer.eq_ignore_ascii_case(&peer))
                             {
                                 w.unread += 1;
-                                push_bounded_chat_line(&mut w.lines, formatted);
+                                push_bounded_whisper_line(&mut w.lines, formatted);
                             } else {
                                 let mut w = WhisperSession::new(peer.clone());
                                 if let Some(dir) = default_logs_root() {
@@ -4509,7 +4623,7 @@ impl FurcadiaApp {
                                     };
                                 }
                                 w.unread = 1;
-                                push_bounded_chat_line(&mut w.lines, formatted);
+                                push_bounded_whisper_line(&mut w.lines, formatted);
                                 sess.whispers.push(w);
                             }
                             if self.logging_enabled && self.log_whispers {
@@ -7770,7 +7884,7 @@ impl FurcadiaApp {
                     if !is_focused && !self.whispers[idx].detached {
                         self.whispers[idx].unread += 1;
                     }
-                    push_bounded_chat_line(&mut self.whispers[idx].lines, formatted);
+                    push_bounded_whisper_line(&mut self.whispers[idx].lines, formatted);
                     if is_focused && self.chat_pinned_to_bottom {
                         self.chat_scroll_to_bottom = true;
                     }
@@ -8716,6 +8830,23 @@ impl FurcadiaApp {
     }
 }
 
+/// A transient in-app popup banner (used by the `InApp` / `Both` popup surface).
+struct NotifyToast {
+    title: String,
+    body: String,
+    expires: Instant,
+}
+
+/// Converts the configured popup duration into a desktop notification timeout hint.
+/// `0` asks the desktop for its own default duration.
+fn notify_timeout_millis(secs: u16) -> i32 {
+    if secs == 0 {
+        -1
+    } else {
+        i32::from(secs.min(120)) * 1000
+    }
+}
+
 impl eframe::App for FurcadiaApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         capture_tab_for_name_overlay(raw_input, &mut self.tab_show_names_held);
@@ -8845,6 +8976,7 @@ impl eframe::App for FurcadiaApp {
         if self.close_confirm_open {
             self.render_close_confirm_window(ctx);
         }
+        self.render_notify_toasts(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -9971,6 +10103,15 @@ impl FurcadiaApp {
             {
                 self.save_config();
             }
+            if ui
+                .checkbox(
+                    &mut self.whisper_timestamps,
+                    "Show timestamps (hour:minute, 24-hour) on whisper lines",
+                )
+                .changed()
+            {
+                self.save_config();
+            }
             ui.horizontal(|ui| {
                 ui.label("Dice roll expression:");
                 if ui
@@ -10043,10 +10184,80 @@ impl FurcadiaApp {
                 }
             });
             ui.separator();
-            ui.label(RichText::new("Audio, Mentions & Taskbar Flash").strong().color(accent));
+            ui.label(RichText::new("Notifications, Popups & Taskbar Flash").strong().color(accent));
+            ui.label(
+                RichText::new(
+                    "Popups go through the desktop notification service (KDE Plasma, GNOME, Windows, macOS) or an in-app banner. Tray and taskbar alerts are separate and keep working when popups are off.",
+                )
+                .size(11.0)
+                .color(Color32::LIGHT_GRAY),
+            );
+            if ui.checkbox(&mut self.notify_enabled, "Enable popup notifications (master switch)").changed() { self.save_config(); }
+            if !self.notify_enabled {
+                ui.label(
+                    RichText::new("Popups are off right now, so only tray/taskbar alerts and sounds fire.")
+                        .size(11.0)
+                        .color(Color32::from_rgb(240, 200, 90)),
+                );
+            }
+            let popups_enabled = self.notify_enabled;
+            ui.add_enabled_ui(popups_enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Popup surface:");
+                    let current = self.notify_popup_style.clone();
+                    for (value, label) in [
+                        ("System", "System popup"),
+                        ("InApp", "In-app banner"),
+                        ("Both", "Both"),
+                    ] {
+                        if ui.selectable_label(current == value, label).clicked() {
+                            self.notify_popup_style = value.to_owned();
+                            self.save_config();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Popup urgency:");
+                    let current = self.notify_urgency.clone();
+                    for value in ["Low", "Normal", "Critical"] {
+                        if ui.selectable_label(current == value, value).clicked() {
+                            self.notify_urgency = value.to_owned();
+                            self.save_config();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Popup duration:");
+                    let mut secs = self.notify_timeout_secs;
+                    if ui
+                        .add(egui::DragValue::new(&mut secs).range(0..=120).suffix(" s"))
+                        .changed()
+                    {
+                        self.notify_timeout_secs = secs;
+                        self.save_config();
+                    }
+                    ui.label(
+                        RichText::new("0 = desktop default (honored by KDE/GNOME and Windows)")
+                            .size(11.0)
+                            .color(Color32::GRAY),
+                    );
+                });
+                if ui.checkbox(&mut self.notify_only_unfocused, "Only pop up when the window is unfocused or in the tray").changed() { self.save_config(); }
+                ui.horizontal(|ui| {
+                    if ui.button("Send test popup").clicked() {
+                        self.send_test_notification();
+                    }
+                    if let Some(result) = self.notify_test_result.clone() {
+                        ui.label(RichText::new(result).size(11.0).color(Color32::LIGHT_GRAY));
+                    }
+                });
+            });
             if ui.checkbox(&mut self.sound_enabled, "Sound effects (.wav)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.music_enabled, "Background music").changed() { self.save_config(); }
-            if ui.checkbox(&mut self.notify_enabled, "Enable desktop notifications").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_whisper, "Alert on incoming whispers").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_pounce, "Alert when Pounce friend comes online").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_disconnect, "Alert when disconnected (in tray / minimized)").changed() { self.save_config(); }
+            if ui.checkbox(&mut self.notify_mention, "Watch Main Chat for mentions (all characters)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.flash_taskbar_on_message, "Flash taskbar on whispers & mentions (when unfocused)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.flash_taskbar_on_main_chat, "Flash taskbar on any Main Chat message (when unfocused)").changed() { self.save_config(); }
             if ui.checkbox(&mut self.blink_tray_on_alert, "Blink system tray icon on alerts (when unfocused / in tray)").changed() {
@@ -10055,24 +10266,6 @@ impl FurcadiaApp {
                 }
                 self.save_config();
             }
-            if ui.checkbox(&mut self.notify_whisper, "Alert on incoming whispers").changed() { self.save_config(); }
-            if ui.checkbox(&mut self.notify_pounce, "Alert when Pounce friend comes online").changed() { self.save_config(); }
-            if ui.checkbox(&mut self.notify_disconnect, "Alert when disconnected (in tray / minimized)").changed() { self.save_config(); }
-            if ui.checkbox(&mut self.notify_mention, "Watch Main Chat for mentions (all characters)").changed() { self.save_config(); }
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.label(format!("Nicknames for {}:", self.active_character_name()));
-                let nick_edit = ui.add_enabled(
-                    self.notify_mention,
-                    egui::TextEdit::singleline(&mut self.mention_nicknames)
-                        .hint_text("comma-separated")
-                        .desired_width(260.0),
-                );
-                if nick_edit.changed() {
-                    self.save_config();
-                }
-            });
-            if ui.checkbox(&mut self.notify_only_unfocused, "Only send desktop notifications when window is unfocused").changed() { self.save_config(); }
             ui.separator();
             ui.label(RichText::new("Pounce & Window Behavior").strong().color(accent));
             if ui.checkbox(&mut self.pounce_visible, "Show Pounce panel").changed() { self.save_config(); }
@@ -11595,10 +11788,11 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                         &self_name_key,
                                         &win_colors,
                                     );
-                                    for line in &w.lines {
+                                    for entry in &w.lines {
                                         render_chat_line(
                                             ui,
-                                            line,
+                                            &entry.line,
+                                            entry.timestamp(self.whisper_timestamps),
                                             &mut chat_action,
                                             &self.smiley_textures,
                                             &self.desctag_textures,
@@ -13975,10 +14169,11 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                         &self_name_key,
                                         &self.colors,
                                     );
-                                    for line in &w.lines {
+                                    for entry in &w.lines {
                                         render_chat_line(
                                             ui,
-                                            line,
+                                            &entry.line,
+                                            entry.timestamp(self.whisper_timestamps),
                                             &mut chat_action,
                                             &self.smiley_textures,
                                             &self.desctag_textures,
@@ -13996,6 +14191,7 @@ fn render_log_viewer_window(&mut self, ctx: &egui::Context) {
                                 render_chat_line(
                                     ui,
                                     line,
+                                    None,
                                     &mut chat_action,
                                     &self.smiley_textures,
                                     &self.desctag_textures,
@@ -17819,6 +18015,7 @@ fn name_badge_chat_color(is_self: bool) -> Color32 {
 fn render_chat_line(
     ui: &mut egui::Ui,
     line: &ChatLine,
+    timestamp: Option<&str>,
     action_out: &mut Option<ChatClickAction>,
     smileys: &[Option<TextureHandle>],
     desctags: &[Option<TextureHandle>],
@@ -17855,6 +18052,13 @@ fn render_chat_line(
     let speaker_badge = chat_line_speaker_key(line).and_then(|key| player_badges.get(&key));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
+        if let Some(timestamp) = timestamp {
+            ui.label(
+                RichText::new(timestamp)
+                    .size((ui.text_style_height(&egui::TextStyle::Body) * 0.85).max(10.0))
+                    .color(Color32::from_rgb(142, 145, 160)),
+            );
+        }
         if let Some(badge) = speaker_badge {
             let tex_size = badge.size_vec2();
             let height = (ui.text_style_height(&egui::TextStyle::Body) * 0.9).clamp(10.0, 16.0);

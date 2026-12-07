@@ -12,6 +12,7 @@ pub mod furc_colors;
 pub mod logs;
 pub mod map;
 pub mod news;
+pub mod notify;
 pub mod pounce;
 pub mod protocol;
 pub mod rch;

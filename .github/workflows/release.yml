@@ -140,9 +140,9 @@ jobs:
         with:
           overwrite_files: true
           make_latest: true
-          name: "Furcadia Native Client v3.1.1 — Ignores in Settings"
+          name: "Furcadia Native Client v3.2.0 — Notification Popups & Whisper Timestamps"
           body: |
-            ## Furcadia Native Client v3.1.1 — Ignores in Settings
+            ## Furcadia Native Client v3.2.0 — Notification Popups & Whisper Timestamps
 
             A fast, standalone native Rust client for Furcadia supporting **Linux**, **Windows**, and **macOS** — no Wine or pre-existing Furcadia installation required.
 
@@ -153,11 +153,22 @@ jobs:
             - Multi-character reorderable tabs, per-character cookie counts, Pounce friend watchlist, Saved Dreams, shared/per-device logs, and cloud folder sync (Nextcloud, Drive, Dropbox)
             - Wayland-ready Flatpak with KDE StatusNotifier tray integration, native Linux desktop, Windows installer, Fedora/RHEL/openSUSE RPM packages, and Apple Silicon macOS `.dmg` builds
 
-            ### What's New in v3.1.1
+            ### What's New in v3.2.0
+            - **Configurable Popup Notifications**: **Settings → Notifications, Popups & Taskbar Flash** now controls how alerts pop up. Choose the **Popup surface** — a **System popup** from the desktop's notification service, an **In-app banner**, or **Both** — plus **Popup urgency** (Low / Normal / Critical), **Popup duration** (0–120 seconds, where 0 uses the desktop's default), and **Only pop up when the window is unfocused or in the tray**. A **Send test popup** button reports whether the popup was delivered, including the daemon's error when it was not.
+            - **Clearer Popup Master Switch**: The popup master switch is labelled as such, and the section warns in amber when popups are switched off, so tray/taskbar alerts (which remain independent) are no longer mistaken for working notification popups.
+            - **Direct Linux Notification Delivery**: Popups on Linux are sent straight to the freedesktop `org.freedesktop.Notifications` daemon over the session D-Bus instead of spawning `notify-send`, so they also work inside Flatpak and AppImage sandboxes and carry real urgency, `desktop-entry`, and `category` hints. `notify-send` remains as a fallback, Windows keeps its balloon tips, and macOS keeps `osascript`.
+            - **In-App Banners**: With **In-app banner** or **Both**, alerts also appear as click-to-dismiss banners in the top-right of the client window, useful when the desktop suppresses toast popups.
+            - **Whisper Timestamps**: **Settings → Whispers & Chat Behavior → Show timestamps (hour:minute, 24-hour) on whisper lines** shows each live whisper line's local arrival time as muted grey `HH:MM`. The time is recorded as the line arrives, so lines already in a tab pick it up as soon as the option is enabled; it is on by default and can be switched off.
+
+            Everything from the 3.1.1, 3.1.0, 3.0.3, 3.0.2, 3.0.1, and 3.0.0 releases is included below.
+
+            <details>
+            <summary><strong>What's New in v3.1.1</strong></summary>
+
             - **Ignores Section in Settings**: **Settings → Ignores** now lists every furre you have ignored, with a **Remove** button on each and a name field to add one by hand (**Add** or Enter). It reads and writes the same persisted list the player menu, the whisper-tab button, and the `ignore` command use, so all four stay in sync.
             - **One-Way Note**: The section states plainly that ignoring is one-way — the ignored furre still sees your speech and would have to ignore you back — since Furcadia keeps its ignore list in the client and the server has no per-furre mute.
 
-            Everything from the 3.1.0, 3.0.3, 3.0.2, 3.0.1, and 3.0.0 releases is included below.
+            </details>
 
             <details>
             <summary><strong>What's New in v3.1.0</strong></summary>
@@ -244,34 +255,34 @@ jobs:
             ```
 
             #### Arch Linux / CachyOS / Manjaro / EndeavourOS
-            Download `furcadia-native-3.1.1-1-x86_64.pkg.tar.zst` from the assets below and install with:
+            Download `furcadia-native-3.2.0-1-x86_64.pkg.tar.zst` from the assets below and install with:
             ```sh
-            sudo pacman -U ./furcadia-native-3.1.1-1-x86_64.pkg.tar.zst
+            sudo pacman -U ./furcadia-native-3.2.0-1-x86_64.pkg.tar.zst
             ```
 
             #### Debian / Ubuntu / Linux Mint
-            Download `furcadia-native_3.1.1_amd64.deb` from the assets below and install with:
+            Download `furcadia-native_3.2.0_amd64.deb` from the assets below and install with:
             ```sh
-            sudo apt install ./furcadia-native_3.1.1_amd64.deb
+            sudo apt install ./furcadia-native_3.2.0_amd64.deb
             ```
             *(Or double-click the `.deb` file to open it in your graphical software installer.)*
 
             #### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (RPM)
-            Download `furcadia-native-3.1.1-1.*.x86_64.rpm` from the assets below and install with:
+            Download `furcadia-native-3.2.0-1.*.x86_64.rpm` from the assets below and install with:
             ```sh
             # Fedora / RHEL / Rocky / AlmaLinux
-            sudo dnf install ./furcadia-native-3.1.1-1*.x86_64.rpm
+            sudo dnf install ./furcadia-native-3.2.0-1*.x86_64.rpm
 
             # openSUSE
-            sudo zypper install --allow-unsigned-rpm ./furcadia-native-3.1.1-1*.x86_64.rpm
+            sudo zypper install --allow-unsigned-rpm ./furcadia-native-3.2.0-1*.x86_64.rpm
             ```
 
             #### Windows (64-bit)
-            1. Download `FurcadiaNative-Setup-3.1.1-x86_64.exe` from the assets below.
+            1. Download `FurcadiaNative-Setup-3.2.0-x86_64.exe` from the assets below.
             2. Run the installer. It installs both `furc-gui` and `furc-cli`, creates a **Furcadia Native Client** Start Menu shortcut, and registers an uninstaller in **Apps & Features**.
 
             #### macOS (Apple Silicon)
-            1. Download `FurcadiaNative-3.1.1-macos-arm64.dmg` from the assets below and open it.
+            1. Download `FurcadiaNative-3.2.0-macos-arm64.dmg` from the assets below and open it.
             2. Drag **Furcadia Native Client** to **Applications** (the CLI binary `furc-cli` is also bundled inside `Contents/MacOS/`).
             3. Because the app is ad-hoc signed without an Apple Developer notarization certificate, clear the quarantine attribute before first launch if Gatekeeper blocks it:
                ```sh
@@ -303,14 +314,14 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y build-essential dpkg-dev pkg-config libssl-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev curl bzip2 unzip
             ./packaging/debian/build-deb.sh
-            sudo apt install ./dist/furcadia-native_3.1.1_amd64.deb
+            sudo apt install ./dist/furcadia-native_3.2.0_amd64.deb
             ```
 
             #### Fedora / RHEL / openSUSE (`.rpm`)
             ```sh
             sudo dnf install -y rpm-build gcc gcc-c++ make perl-core pkgconf-pkg-config libxcb-devel libxkbcommon-devel libX11-devel mesa-libGL-devel curl bzip2 unzip
             ./packaging/rpm/build-rpm.sh
-            sudo dnf install ./dist/furcadia-native-3.1.1-1*.x86_64.rpm
+            sudo dnf install ./dist/furcadia-native-3.2.0-1*.x86_64.rpm
             ```
 
             #### Windows (Inno Setup `.exe`)
@@ -318,14 +329,14 @@ jobs:
             ```powershell
             cargo build --release --locked --bins
             & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
-            # Output: dist\FurcadiaNative-Setup-3.1.1-x86_64.exe
+            # Output: dist\FurcadiaNative-Setup-3.2.0-x86_64.exe
             ```
 
             #### macOS (`.dmg`)
             Requires Xcode Command Line Tools (`xcode-select --install`) and Rust:
             ```sh
             ./packaging/macos/build-dmg.sh
-            # Output: dist/FurcadiaNative-3.1.1-macos-$(uname -m).dmg
+            # Output: dist/FurcadiaNative-3.2.0-macos-$(uname -m).dmg
             ```
 
             #### Generic Binary Build (Any OS)

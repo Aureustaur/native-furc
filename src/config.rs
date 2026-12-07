@@ -40,6 +40,12 @@ pub struct ClientConfig {
     pub notify_mention: bool,
     pub notify_disconnect: bool,
     pub notify_only_unfocused: bool,
+    /// Where alert popups appear: `System` (desktop notification), `InApp` (client banner), or `Both`.
+    pub notify_popup_style: String,
+    /// Desktop popup urgency hint: `Low`, `Normal`, or `Critical`.
+    pub notify_urgency: String,
+    /// Requested popup lifetime in seconds; `0` uses the desktop's default duration.
+    pub notify_timeout_secs: u16,
     pub flash_taskbar_on_message: bool,
     pub flash_taskbar_on_main_chat: bool,
     pub blink_tray_on_alert: bool,
@@ -85,6 +91,8 @@ pub struct ClientConfig {
     pub show_debug_packets: bool,
     pub whisper_open_tab_on_incoming: bool,
     pub whisper_emote_in_whisper: bool,
+    /// Show a 24-hour `HH:MM` arrival timestamp on live whisper-tab lines.
+    pub whisper_timestamps: bool,
     pub dream_bookmarks: Vec<String>,
     /// Locally ignored furre names. Furcadia keeps the ignore list in the client, so it is
     /// stored with the user's settings instead of on the server.
@@ -134,6 +142,9 @@ impl Default for ClientConfig {
             notify_mention: true,
             notify_disconnect: true,
             notify_only_unfocused: true,
+            notify_popup_style: "System".to_owned(),
+            notify_urgency: "Normal".to_owned(),
+            notify_timeout_secs: 0,
             flash_taskbar_on_message: true,
             flash_taskbar_on_main_chat: false,
             blink_tray_on_alert: true,
@@ -178,6 +189,7 @@ impl Default for ClientConfig {
             show_debug_packets: false,
             whisper_open_tab_on_incoming: true,
             whisper_emote_in_whisper: true,
+            whisper_timestamps: true,
             dream_bookmarks: Vec::new(),
             ignore_list: Vec::new(),
             limit_view_range: true,
@@ -338,6 +350,9 @@ impl ClientConfig {
         self.notify_mention = shared.notify_mention;
         self.notify_disconnect = shared.notify_disconnect;
         self.notify_only_unfocused = shared.notify_only_unfocused;
+        self.notify_popup_style = shared.notify_popup_style.clone();
+        self.notify_urgency = shared.notify_urgency.clone();
+        self.notify_timeout_secs = shared.notify_timeout_secs;
         self.flash_taskbar_on_message = shared.flash_taskbar_on_message;
         self.flash_taskbar_on_main_chat = shared.flash_taskbar_on_main_chat;
         self.blink_tray_on_alert = shared.blink_tray_on_alert;
@@ -385,6 +400,7 @@ impl ClientConfig {
         self.show_debug_packets = shared.show_debug_packets;
         self.whisper_open_tab_on_incoming = shared.whisper_open_tab_on_incoming;
         self.whisper_emote_in_whisper = shared.whisper_emote_in_whisper;
+        self.whisper_timestamps = shared.whisper_timestamps;
         self.dream_bookmarks = shared.dream_bookmarks.clone();
         self.ignore_list = shared.ignore_list.clone();
         self.limit_view_range = shared.limit_view_range;
@@ -485,6 +501,22 @@ impl ClientConfig {
                     "notify_mention" => cfg.notify_mention = v.trim() != "false",
                     "notify_disconnect" => cfg.notify_disconnect = v.trim() != "false",
                     "notify_only_unfocused" => cfg.notify_only_unfocused = v.trim() != "false",
+                    "notify_popup_style" => {
+                        cfg.notify_popup_style = match v.trim().to_ascii_lowercase().as_str() {
+                            "inapp" | "in-app" | "in_app" => "InApp".to_owned(),
+                            "both" => "Both".to_owned(),
+                            _ => "System".to_owned(),
+                        };
+                    }
+                    "notify_urgency" => {
+                        cfg.notify_urgency =
+                            crate::notify::NotifyUrgency::parse(v).as_str().to_owned();
+                    }
+                    "notify_timeout_secs" => {
+                        if let Ok(secs) = v.trim().parse::<u16>() {
+                            cfg.notify_timeout_secs = secs.min(120);
+                        }
+                    }
                     "flash_taskbar_on_message" => cfg.flash_taskbar_on_message = v.trim() != "false",
                     "flash_taskbar_on_main_chat" => cfg.flash_taskbar_on_main_chat = v.trim() == "true",
                     "blink_tray_on_alert" => cfg.blink_tray_on_alert = v.trim() != "false",
@@ -612,6 +644,7 @@ impl ClientConfig {
                     "whisper_emote_in_whisper" => {
                         cfg.whisper_emote_in_whisper = v.trim() != "false"
                     }
+                    "whisper_timestamps" => cfg.whisper_timestamps = v.trim() != "false",
                     "dreams" => {
                         cfg.dream_bookmarks = v
                             .split(',')
@@ -747,7 +780,7 @@ impl ClientConfig {
             .collect::<Vec<_>>()
             .join(",");
         let mut serialized = format!(
-            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_disconnect={}\nnotify_only_unfocused={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\ndreams={}\nignores={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\ncharacter_species={}\n",
+            "remember_email={}\nremember_password={}\nauto_login={}\nemail={}\ncharacter={}\npassword={}\nwatch={}\nlogging_enabled={}\nlog_whispers={}\nshared_logs_mode={}\nlog_retention_days={}\nnotify_enabled={}\nnotify_whisper={}\nnotify_pounce={}\nnotify_mention={}\nnotify_disconnect={}\nnotify_only_unfocused={}\nnotify_popup_style={}\nnotify_urgency={}\nnotify_timeout_secs={}\nflash_taskbar_on_message={}\nflash_taskbar_on_main_chat={}\nblink_tray_on_alert={}\nmention_nicknames={}\nsound_enabled={}\nmusic_enabled={}\nminimize_to_tray={}\nclose_to_tray={}\nfont_family={}\nfont_size={}\nchat_font_size={}\nchat_text_color={:06x}\ninput_text_color={:06x}\nmy_speech_color={:06x}\nbracket_text_color={:06x}\nemote_text_color={:06x}\nwhisper_text_color={:06x}\nemit_text_color={:06x}\nshout_text_color={:06x}\nroll_text_color={:06x}\nsuccess_text_color={:06x}\nwarning_text_color={:06x}\nerror_text_color={:06x}\ntab_active_bg={:06x}\ntab_active_text={:06x}\ntab_unread_bg={:06x}\ntab_unread_text={:06x}\ntab_inactive_bg={:06x}\ntab_inactive_text={:06x}\ncustom_ui_bg={}\nchat_bg_color={:06x}\npanel_bg_color={:06x}\naccent_color={:06x}\nautocorrect={}\nanim_mode={}\ntheme={}\nshow_avatar_names={}\npounce_visible={}\npounce_detached={}\npounce_show_offline={}\nshow_debug_packets={}\nwhisper_open_tab_on_incoming={}\nwhisper_emote_in_whisper={}\nwhisper_timestamps={}\ndreams={}\nignores={}\nlimit_view_range={}\nallow_dream_skins={}\nportrait_size={}\ncheck_updates_on_startup={}\nfirst_setup_done={}\ndice_roll={}\nsync_folder={}\nsync_device_id={}\nsync_updated_at={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\ncharacter_portraits={}\ncharacter_species={}\n",
             self.remember_email,
             self.remember_password,
             self.auto_login,
@@ -765,6 +798,9 @@ impl ClientConfig {
             self.notify_mention,
             self.notify_disconnect,
             self.notify_only_unfocused,
+            self.notify_popup_style,
+            self.notify_urgency,
+            self.notify_timeout_secs,
             self.flash_taskbar_on_message,
             self.flash_taskbar_on_main_chat,
             self.blink_tray_on_alert,
@@ -808,6 +844,7 @@ impl ClientConfig {
             self.show_debug_packets,
             self.whisper_open_tab_on_incoming,
             self.whisper_emote_in_whisper,
+            self.whisper_timestamps,
             self.dream_bookmarks.join(","),
             self.ignore_list.join(","),
             self.limit_view_range,
@@ -878,6 +915,9 @@ mod tests {
             notify_mention: true,
             notify_disconnect: false,
             notify_only_unfocused: false,
+            notify_popup_style: "Both".into(),
+            notify_urgency: "Critical".into(),
+            notify_timeout_secs: 12,
             flash_taskbar_on_message: false,
             flash_taskbar_on_main_chat: true,
             blink_tray_on_alert: false,
@@ -925,6 +965,7 @@ mod tests {
             show_debug_packets: true,
             whisper_open_tab_on_incoming: false,
             whisper_emote_in_whisper: true,
+            whisper_timestamps: false,
             dream_bookmarks: vec!["furc://pmfurn".into()],
             ignore_list: vec!["Harry|Hardacre".into(), "Bob".into()],
             limit_view_range: false,
@@ -1006,5 +1047,33 @@ mod tests {
                 ("aureusktharr".into(), 257_927),
             ])
         );
+    }
+
+    #[test]
+    fn whisper_timestamps_default_on_and_can_be_disabled() {
+        assert!(ClientConfig::default().whisper_timestamps);
+        assert!(!ClientConfig::parse("whisper_timestamps=false\n").whisper_timestamps);
+        assert!(ClientConfig::parse(&ClientConfig::default().serialize()).whisper_timestamps);
+    }
+
+    #[test]
+    fn notification_popup_settings_normalize_and_default() {
+        let defaults = ClientConfig::default();
+        assert_eq!(defaults.notify_popup_style, "System");
+        assert_eq!(defaults.notify_urgency, "Normal");
+        assert_eq!(defaults.notify_timeout_secs, 0);
+
+        let parsed = ClientConfig::parse(
+            "notify_popup_style=in-app\nnotify_urgency=critical\nnotify_timeout_secs=45\n",
+        );
+        assert_eq!(parsed.notify_popup_style, "InApp");
+        assert_eq!(parsed.notify_urgency, "Critical");
+        assert_eq!(parsed.notify_timeout_secs, 45);
+
+        let invalid =
+            ClientConfig::parse("notify_popup_style=bogus\nnotify_urgency=loud\nnotify_timeout_secs=999\n");
+        assert_eq!(invalid.notify_popup_style, "System");
+        assert_eq!(invalid.notify_urgency, "Normal");
+        assert_eq!(invalid.notify_timeout_secs, 120);
     }
 }
