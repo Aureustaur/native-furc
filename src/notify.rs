@@ -109,7 +109,7 @@ mod linux {
 
     const APP_NAME: &str = "Furcadia Native Client";
     /// Desktop-entry basename, so KDE/GNOME can group popups under the app's own icon settings.
-    const DESKTOP_ENTRY: &str = "io.github.morganlowe.FurcadiaNative";
+    const DESKTOP_ENTRY: &str = "io.github.Aureustaur.FurcadiaNative";
     const NOTIFY_SERVICE: &str = "org.freedesktop.Notifications";
     const NOTIFY_PATH: &str = "/org/freedesktop/Notifications";
 

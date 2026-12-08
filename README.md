@@ -3,21 +3,21 @@
   <h1>Native Furcadia</h1>
   <p><strong>A fast, standalone native desktop client for exploring Furcadia dreams, trading, roleplaying, and keeping up with the people you know — on Linux, Windows, and macOS, with no Wine required.</strong></p>
   <p>
-    <img src="https://img.shields.io/github/v/release/morganlowe/native-furcadia?label=Version&style=flat-square" alt="Latest release" />
+    <img src="https://img.shields.io/github/v/release/Aureustaur/native-furcadia?label=Version&style=flat-square" alt="Latest release" />
     <img src="https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-blue?style=flat-square" alt="CC BY-NC-SA 4.0 license" />
     <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey?style=flat-square" alt="Linux, Windows, and macOS" />
     <img src="https://img.shields.io/badge/Stack-Rust%20%7C%20egui-orange?style=flat-square&logo=rust&logoColor=white" alt="Built with Rust and egui" />
   </p>
   <p>
-    <a href="https://github.com/morganlowe/native-furcadia/wiki">Wiki</a>
+    <a href="https://github.com/Aureustaur/native-furcadia/wiki">Wiki</a>
     ·
-    <a href="https://github.com/morganlowe/native-furcadia/releases">Releases</a>
+    <a href="https://github.com/Aureustaur/native-furcadia/releases">Releases</a>
     ·
-    <a href="https://github.com/morganlowe/native-furcadia/issues">Report a Bug</a>
+    <a href="https://github.com/Aureustaur/native-furcadia/issues">Report a Bug</a>
     ·
-    <a href="https://github.com/morganlowe/native-furcadia/issues">Request a Feature</a>
+    <a href="https://github.com/Aureustaur/native-furcadia/issues">Request a Feature</a>
     ·
-    <a href="https://github.com/morganlowe/native-furcadia/security">Security</a>
+    <a href="https://github.com/Aureustaur/native-furcadia/security">Security</a>
   </p>
 </div>
 
@@ -139,23 +139,23 @@ The client reads `Fox5`, `FSHX`, `FSH`, and `FR01` asset archives and supports F
 
 ## Documentation (Wiki)
 
-Full guides and references live on the [Native Furcadia Wiki](https://github.com/morganlowe/native-furcadia/wiki):
+Full guides and references live on the [Native Furcadia Wiki](https://github.com/Aureustaur/native-furcadia/wiki):
 
-- [Wiki Home](https://github.com/morganlowe/native-furcadia/wiki)
-- [Installation](https://github.com/morganlowe/native-furcadia/wiki/Installation) — prebuilt packages, Flatpak, and building from source
-- [Getting Started](https://github.com/morganlowe/native-furcadia/wiki/Getting-Started) — first-run asset downloader, Character Select, and multi-alt tabs
-- [User Guide](https://github.com/morganlowe/native-furcadia/wiki/User-Guide) — dream window, chat & whispers, Cookies/Gifts/Trade, Pounce, and tray
-- [Keyboard Shortcuts & Commands](https://github.com/morganlowe/native-furcadia/wiki/Keyboard-Shortcuts-and-Commands) — hotkeys and chat/wire command routing
-- [Settings & Customization](https://github.com/morganlowe/native-furcadia/wiki/Settings-and-Customization) — skins, fonts, RGB colors, alerts, cache tools, and file paths
-- [Importing & Cloud Sync](https://github.com/morganlowe/native-furcadia/wiki/Importing-and-Cloud-Sync) — Windows/Wine importer, shared logs, and Nextcloud/Drive/Dropbox sync
-- [Command-Line Client](https://github.com/morganlowe/native-furcadia/wiki/Command-Line-Client) — `furc-cli` flags and slash commands
-- [Troubleshooting & FAQ](https://github.com/morganlowe/native-furcadia/wiki/Troubleshooting-and-FAQ) — TLS notice, portrait/cache refreshes, macOS Gatekeeper, and Linux tray
-- [Developer & Architecture Guide](https://github.com/morganlowe/native-furcadia/wiki/Developer-and-Architecture-Guide) — crate modules, formats, security bounds, tests, and packaging
-- [Android Port Roadmap](https://github.com/morganlowe/native-furcadia/wiki/Android-Port-Roadmap) — early experimental status and future plans
+- [Wiki Home](https://github.com/Aureustaur/native-furcadia/wiki)
+- [Installation](https://github.com/Aureustaur/native-furcadia/wiki/Installation) — prebuilt packages, Flatpak, and building from source
+- [Getting Started](https://github.com/Aureustaur/native-furcadia/wiki/Getting-Started) — first-run asset downloader, Character Select, and multi-alt tabs
+- [User Guide](https://github.com/Aureustaur/native-furcadia/wiki/User-Guide) — dream window, chat & whispers, Cookies/Gifts/Trade, Pounce, and tray
+- [Keyboard Shortcuts & Commands](https://github.com/Aureustaur/native-furcadia/wiki/Keyboard-Shortcuts-and-Commands) — hotkeys and chat/wire command routing
+- [Settings & Customization](https://github.com/Aureustaur/native-furcadia/wiki/Settings-and-Customization) — skins, fonts, RGB colors, alerts, cache tools, and file paths
+- [Importing & Cloud Sync](https://github.com/Aureustaur/native-furcadia/wiki/Importing-and-Cloud-Sync) — Windows/Wine importer, shared logs, and Nextcloud/Drive/Dropbox sync
+- [Command-Line Client](https://github.com/Aureustaur/native-furcadia/wiki/Command-Line-Client) — `furc-cli` flags and slash commands
+- [Troubleshooting & FAQ](https://github.com/Aureustaur/native-furcadia/wiki/Troubleshooting-and-FAQ) — TLS notice, portrait/cache refreshes, macOS Gatekeeper, and Linux tray
+- [Developer & Architecture Guide](https://github.com/Aureustaur/native-furcadia/wiki/Developer-and-Architecture-Guide) — crate modules, formats, security bounds, tests, and packaging
+- [Android Port Roadmap](https://github.com/Aureustaur/native-furcadia/wiki/Android-Port-Roadmap) — early experimental status and future plans
 
 ## Get the client
 
-Prebuilt packages are published on the [GitHub Releases page](https://github.com/morganlowe/native-furcadia/releases). Choose the asset for your operating system:
+Prebuilt packages are published on the [GitHub Releases page](https://github.com/Aureustaur/native-furcadia/releases). Choose the asset for your operating system:
 
 | Platform | Release asset |
 | --- | --- |
@@ -200,7 +200,7 @@ xattr -dr com.apple.quarantine "/Applications/Furcadia Native Client.app"
 You will need the [stable Rust toolchain](https://www.rust-lang.org/tools/install). Linux builds also need the system development libraries required by `eframe`/`winit` and OpenSSL (`libx11`, `libxcb`, `libxkbcommon`, OpenGL, and `openssl`/`pkg-config` dev packages).
 
 ```sh
-git clone https://github.com/morganlowe/native-furcadia.git
+git clone https://github.com/Aureustaur/native-furcadia.git
 cd native-furcadia
 cargo build --release --locked --bins
 ```
@@ -276,7 +276,7 @@ Release 3.0.0 is a milestone release aimed at resolving most of the major report
 
 Thank you to the testers who helped with this release. Your help is greatly appreciated!
 
-This is an independent, actively developed client. Some behavior and asset support may differ from the official Windows client, and compatibility can vary across dreams and custom patches. Please report reproducible bugs or feature requests on [GitHub Issues](https://github.com/morganlowe/native-furcadia/issues) with your OS and relevant log output (never attach passwords or private credentials).
+This is an independent, actively developed client. Some behavior and asset support may differ from the official Windows client, and compatibility can vary across dreams and custom patches. Please report reproducible bugs or feature requests on [GitHub Issues](https://github.com/Aureustaur/native-furcadia/issues) with your OS and relevant log output (never attach passwords or private credentials).
 
 ## Credits and license
 

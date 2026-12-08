@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.morganlowe.FurcadiaNative</id>
+  <id>io.github.Aureustaur.FurcadiaNative</id>
   <name>Furcadia Native Client</name>
   <summary>A native client for the Furcadia virtual world</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>CC-BY-NC-SA-4.0</project_license>
-  <developer id="io.github.morganlowe">
+  <developer id="io.github.Aureustaur">
     <name>Morgan Lowe</name>
   </developer>
   <description>
@@ -17,7 +17,7 @@
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">moderate</content_attribute>
   </content_rating>
-  <launchable type="desktop-id">io.github.morganlowe.FurcadiaNative.desktop</launchable>
+  <launchable type="desktop-id">io.github.Aureustaur.FurcadiaNative.desktop</launchable>
   <provides>
     <binary>furc-gui</binary>
     <binary>furc-cli</binary>

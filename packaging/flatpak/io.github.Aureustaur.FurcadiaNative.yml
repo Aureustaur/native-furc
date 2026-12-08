@@ -1,4 +1,4 @@
-app-id: io.github.morganlowe.FurcadiaNative
+app-id: io.github.Aureustaur.FurcadiaNative
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
@@ -27,7 +27,7 @@ modules:
       - cargo build --offline --locked --release --bins
       - install -Dm0755 target/release/furc-gui /app/bin/furc-gui
       - install -Dm0755 target/release/furc-cli /app/bin/furc-cli
-      - install -Dm0644 LICENSE /app/share/licenses/io.github.morganlowe.FurcadiaNative/LICENSE
+      - install -Dm0644 LICENSE /app/share/licenses/io.github.Aureustaur.FurcadiaNative/LICENSE
     sources:
       - type: dir
         path: ../..
@@ -35,14 +35,14 @@ modules:
   - name: desktop-integration
     buildsystem: simple
     build-commands:
-      - install -Dm0644 io.github.morganlowe.FurcadiaNative.desktop /app/share/applications/io.github.morganlowe.FurcadiaNative.desktop
-      - install -Dm0644 io.github.morganlowe.FurcadiaNative.metainfo.xml /app/share/metainfo/io.github.morganlowe.FurcadiaNative.metainfo.xml
-      - install -Dm0644 furcadia-native.png /app/share/icons/hicolor/256x256/apps/io.github.morganlowe.FurcadiaNative.png
+      - install -Dm0644 io.github.Aureustaur.FurcadiaNative.desktop /app/share/applications/io.github.Aureustaur.FurcadiaNative.desktop
+      - install -Dm0644 io.github.Aureustaur.FurcadiaNative.metainfo.xml /app/share/metainfo/io.github.Aureustaur.FurcadiaNative.metainfo.xml
+      - install -Dm0644 furcadia-native.png /app/share/icons/hicolor/256x256/apps/io.github.Aureustaur.FurcadiaNative.png
     sources:
       - type: file
-        path: io.github.morganlowe.FurcadiaNative.desktop
+        path: io.github.Aureustaur.FurcadiaNative.desktop
       - type: file
-        path: io.github.morganlowe.FurcadiaNative.metainfo.xml
+        path: io.github.Aureustaur.FurcadiaNative.metainfo.xml
       - type: file
         path: ../linux/furcadia-native.png
         dest-filename: furcadia-native.png

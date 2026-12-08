@@ -570,8 +570,8 @@ mod tests {
     #[test]
     fn flatpak_status_notifier_uses_the_app_owned_bus_namespace() {
         assert_eq!(
-            status_notifier_bus_name_for_app_id(Some("io.github.morganlowe.FurcadiaNative"), 42),
-            "io.github.morganlowe.FurcadiaNative.StatusNotifierItem-42-1",
+            status_notifier_bus_name_for_app_id(Some("io.github.Aureustaur.FurcadiaNative"), 42),
+            "io.github.Aureustaur.FurcadiaNative.StatusNotifierItem-42-1",
         );
         assert_eq!(
             status_notifier_bus_name_for_app_id(None, 42),
