@@ -22,9 +22,9 @@
     <binary>furc-gui</binary>
     <binary>furc-cli</binary>
   </provides>
-  <url type="homepage">https://github.com/morganlowe/native-furcadia</url>
-  <url type="bugtracker">https://github.com/morganlowe/native-furcadia/issues</url>
-  <url type="vcs-browser">https://github.com/morganlowe/native-furcadia</url>
+  <url type="homepage">https://github.com/Aureustaur/native-furcadia</url>
+  <url type="bugtracker">https://github.com/Aureustaur/native-furcadia/issues</url>
+  <url type="vcs-browser">https://github.com/Aureustaur/native-furcadia</url>
   <releases>
     <release version="3.2.0" date="2026-12-06" />
     <release version="3.1.1" date="2026-12-05" />

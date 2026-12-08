@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Note:** This document preserves the original parity planning notes for **Native Furcadia**. For up-to-date documentation, see the [Native Furcadia Wiki](https://github.com/morganlowe/native-furcadia/wiki) and the [Android Port Roadmap](https://github.com/morganlowe/native-furcadia/wiki/Android-Port-Roadmap).
+> **Note:** This document preserves the original parity planning notes for **Native Furcadia**. For up-to-date documentation, see the [Native Furcadia Wiki](https://github.com/Aureustaur/native-furcadia/wiki) and the [Android Port Roadmap](https://github.com/Aureustaur/native-furcadia/wiki/Android-Port-Roadmap).
 
 ## Overview
 This document outlines the parity milestones for reimplementing the Furcadia client on Linux. The milestones are derived from the provided steps and user answers. Open questions and risks are also included.

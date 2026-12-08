@@ -4,7 +4,7 @@
 #define MyAppName "Furcadia Native Client"
 #define MyAppVersion "3.2.0"
 #define MyAppPublisher "Bear Built"
-#define MyAppURL "https://github.com/morganlowe/native-furcadia"
+#define MyAppURL "https://github.com/Aureustaur/native-furcadia"
 #define MyAppExeName "furc-gui.exe"
 
 [Setup]

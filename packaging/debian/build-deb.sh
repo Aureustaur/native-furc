@@ -26,7 +26,7 @@ Version: ${VERSION}
 Section: games
 Priority: optional
 Architecture: ${ARCH}
-Maintainer: Morgan Lowe <https://github.com/morganlowe/native-furcadia>
+Maintainer: Morgan Lowe <https://github.com/Aureustaur/native-furcadia>
 Depends: libc6, libgl1, libx11-6, libxcb1, libxkbcommon0, curl, bzip2, unzip
 Description: Native Furcadia client (GUI and CLI)
  A native Rust Furcadia client supporting modern dreams, custom portraits,

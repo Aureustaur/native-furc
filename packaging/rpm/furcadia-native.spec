@@ -5,7 +5,7 @@ Version:        3.2.0
 Release:        1%{?dist}
 Summary:        Native Furcadia client (GUI and CLI)
 License:        CC-BY-NC-SA-4.0
-URL:            https://github.com/morganlowe/native-furcadia
+URL:            https://github.com/Aureustaur/native-furcadia
 Requires:       curl, bzip2, unzip
 
 %description

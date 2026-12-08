@@ -616,7 +616,7 @@ fn parse_github_release_json(json: &str) -> Option<UpdateReleaseInfo> {
     let tag = extract_json_string_field(json, "tag_name")?;
     let version = tag.trim().trim_start_matches(['v', 'V']).to_owned();
     let html_url = extract_json_string_field(json, "html_url")
-        .unwrap_or_else(|| "https://github.com/morganlowe/native-furcadia/releases".to_owned());
+        .unwrap_or_else(|| "https://github.com/Aureustaur/native-furcadia/releases".to_owned());
 
     let mut urls = Vec::new();
     let mut search = json;
@@ -9012,7 +9012,7 @@ impl FurcadiaApp {
                     "User-Agent: furcadia-native",
                     "--max-time",
                     "10",
-                    "https://api.github.com/repos/morganlowe/native-furcadia/releases/latest",
+                    "https://api.github.com/repos/Aureustaur/native-furcadia/releases/latest",
                 ])
                 .output();
             let msg = match out {
@@ -21540,14 +21540,14 @@ mod tests {
 
         let sample = r#"{
             "tag_name": "v1.0.3",
-            "html_url": "https://github.com/morganlowe/native-furcadia/releases/tag/v1.0.3",
+            "html_url": "https://github.com/Aureustaur/native-furcadia/releases/tag/v1.0.3",
             "assets": [
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/FurcadiaNative-Setup-1.0.3-x86_64.exe"},
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/FurcadiaNative-1.0.3-macos-arm64.dmg"},
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/furcadia-native-debug-1.0.3-1-x86_64.pkg.tar.zst"},
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/furcadia-native-1.0.3-1-x86_64.pkg.tar.zst"},
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/furcadia-native-1.0.3-1.x86_64.rpm"},
-                {"browser_download_url": "https://github.com/morganlowe/native-furcadia/releases/download/v1.0.3/furcadia-native_1.0.3_amd64.deb"}
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/FurcadiaNative-Setup-1.0.3-x86_64.exe"},
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/FurcadiaNative-1.0.3-macos-arm64.dmg"},
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/furcadia-native-debug-1.0.3-1-x86_64.pkg.tar.zst"},
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/furcadia-native-1.0.3-1-x86_64.pkg.tar.zst"},
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/furcadia-native-1.0.3-1.x86_64.rpm"},
+                {"browser_download_url": "https://github.com/Aureustaur/native-furcadia/releases/download/v1.0.3/furcadia-native_1.0.3_amd64.deb"}
             ]
         }"#;
         let info = parse_github_release_json(sample).expect("should parse release json");
@@ -21555,7 +21555,7 @@ mod tests {
         assert_eq!(info.version, "1.0.3");
         assert_eq!(
             info.html_url,
-            "https://github.com/morganlowe/native-furcadia/releases/tag/v1.0.3"
+            "https://github.com/Aureustaur/native-furcadia/releases/tag/v1.0.3"
         );
         assert!(
             info.asset_url
